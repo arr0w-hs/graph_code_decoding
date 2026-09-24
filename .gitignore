@@ -220,3 +220,13 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 threshold.ipynb
+
+# LaTeX build artifacts (gspf_methods.tex)
+*.aux
+*.fls
+*.fdb_latexmk
+*.out
+*.toc
+*.synctex.gz
+*.bbl
+*.blg
