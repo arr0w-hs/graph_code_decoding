@@ -347,7 +347,9 @@ if __name__ == "__main__":
     from spf_graphs import crazy_graph
 
     graph = crazy_graph(2, 3)
-    adj = nx.to_numpy_array(graph, nodelist=sorted(graph.nodes()), dtype=np.uint16)
+    adj = (np.asarray(graph, dtype=np.uint16) if not hasattr(graph, "nodes")
+           else nx.to_numpy_array(graph, nodelist=sorted(graph.nodes()),
+                                  dtype=np.uint16))
     _, _, T = sc.create_graph_code(adj, code_node=0)
     T = ta.to_gf2_tableau(T)
     n = T.shape[1] // 2
