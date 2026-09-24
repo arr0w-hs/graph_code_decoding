@@ -228,6 +228,18 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
     # print("Status:", solver.StatusName(status))
     status_name = solver.StatusName(status)
 
+    # CP-SAT's proven lower bound on the objective. When a solve is censored
+    # (status FEASIBLE rather than OPTIMAL) the reported support is only an upper
+    # bound; pairing it with this bound turns the answer into a bracket
+    # [bound, objective] instead of a one-sided guess. Meaningless without an
+    # objective, so it stays None when minimise_support is False.
+    bound = None
+    if minimise_support:
+        try:
+            bound = solver.BestObjectiveBound()
+        except Exception:      # older or future ortools without the accessor
+            bound = None
+
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         x = [solver.Value(v) for v in xmod2_terms]
         z = [solver.Value(v) for v in zmod2_terms]
@@ -237,6 +249,7 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
             "status": status,
             "status_name": status_name,
             "objective": solver.ObjectiveValue(),
+            "bound": bound,
             "x": x,
             "z": z,
             "support_size": [solver.Value(v) for v in support],
@@ -256,6 +269,7 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
             "status": status,
             "status_name": status_name,
             "objective": None,
+            "bound": bound,
             "x": None,
             "z": None,
             "support": None,
@@ -393,6 +407,7 @@ def generalised_spf_logical(tableau : np.ndarray,
             "status": None,
             "status_name": None,
             "objective": None,
+            "bound": None,
             "x": None,
             "z": None,
             "support_size": None,
@@ -461,6 +476,7 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
         "status": None,
         "status_name": None,
         "objective": None,
+        "bound": None,
         "x": None,
         "z": None,
         "support_size": None,
@@ -603,6 +619,7 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
         "status": None,
         "status_name": "heuristic",
         "objective": None,
+        "bound": None,   # no ILP was solved, so there is no objective bound
         "x": x,
         "z": z, #this designation is arbitrary
         "support_size": None,
