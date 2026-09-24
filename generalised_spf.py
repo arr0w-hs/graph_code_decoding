@@ -16,7 +16,8 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
                     g : int,
                     target_qubit = None,
                     max_time = 600,
-                    minimise_support = True):
+                    minimise_support = True,
+                    lost_in_anti_ok = False):
     """
     Find a logical satisfying g-SPF algebra of GF2.
 
@@ -50,6 +51,15 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
 
     target_qubit : int
         The required output qubit. Currently only of length 1, could be made a list.
+
+    lost_in_anti_ok : bool
+        Default False: a lost qubit may carry no support at all. Set True to
+        allow support on a lost qubit when the two logicals anticommute there.
+        That is the `trust_output=True` convention of `unheralded`: the
+        anticommutation set is never measured, so a loss inside it is never
+        discovered and cannot fail the run. Only meaningful when the lost qubits
+        are passed to this model rather than eliminated beforehand, as
+        `generalised_spf_logical` does.
 
     Returns
     -------
@@ -145,12 +155,14 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
 
 
     # lost qubits constraints
-    xraw_L = sum(int(lost_qubits[j]) * xmod2_terms[j] for j in range(m))
-    zraw_L = sum(int(lost_qubits[j]) * zmod2_terms[j] for j in range(m))
-    # max_raw_L = sum(int(lost_qubits[j]) for j in range(m))
-    # r = model.NewIntVar(0, max_raw_L // 2, "logical_constraint_k")
-    model.Add(xraw_L == 0)
-    model.Add(zraw_L == 0)
+    if not lost_in_anti_ok:
+        xraw_L = sum(int(lost_qubits[j]) * xmod2_terms[j] for j in range(m))
+        zraw_L = sum(int(lost_qubits[j]) * zmod2_terms[j] for j in range(m))
+        # max_raw_L = sum(int(lost_qubits[j]) for j in range(m))
+        # r = model.NewIntVar(0, max_raw_L // 2, "logical_constraint_k")
+        model.Add(xraw_L == 0)
+        model.Add(zraw_L == 0)
+    # else: deferred to the anticommutation block, which owns `anti_q`
 
 
     # measurement constraints X
@@ -206,6 +218,13 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
 
         model.Add(anti_q == anti_comm - 2 * k_anti)
         anti_terms.append(anti_q)
+
+        # a lost qubit may carry support only where the pair anticommutes
+        if lost_in_anti_ok and lost_qubits[q]:
+            model.Add(xlogical_x_part[q] <= anti_q)
+            model.Add(xlogical_z_part[q] <= anti_q)
+            model.Add(zlogical_x_part[q] <= anti_q)
+            model.Add(zlogical_z_part[q] <= anti_q)
 
     # model.Add(sum(anti_terms) <= g)
     anti_sum = sum(anti_terms)
