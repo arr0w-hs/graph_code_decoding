@@ -15,7 +15,7 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
                     measurements : list[list], lost_qubits : list,
                     g : int,
                     target_qubit = None,
-                    max_time = 600,
+                    max_time = 6000,
                     minimise_support = True,
                     lost_in_anti_ok = False):
     """
@@ -240,7 +240,8 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max_time
-    #solver.parameters.num_search_workers = min(8, os.cpu_count() or 1)
+    # solver.parameters.num_search_workers = min(8, os.cpu_count())
+
 
     status = solver.Solve(model)
 
@@ -360,7 +361,7 @@ def update_target_after_losses(target_qubit, indices, num_qubits):
     if target_qubit is not None:
         assert target_qubit < num_qubits, f"Target qubit must be in range 0 - {num_qubits-1}"
         if target_qubit not in indices: # target qubit lost
-            print("target qubit lost")
+            # print("target qubit lost")
             return False
         else:
             target_reduced = int(np.where(indices == target_qubit)[0][0])
@@ -376,7 +377,7 @@ def generalised_spf_logical(tableau : np.ndarray,
                     g : int,
                     target_qubit:int = None,
                     correct_for_lost_indices:bool=True,
-                    max_time:float = 600,
+                    max_time:float = 6000,
                     minimise_support:bool=True,logical_qubit:int=0):
     """
     Find a logical satisfying g-SPF algebra of GF2.
@@ -458,7 +459,7 @@ def generalised_spf_logical(tableau : np.ndarray,
 
     target_reduced = update_target_after_losses(target_qubit, indices, num_qubits)
     if target_reduced is False:
-        print("target qubit lost")
+        # print("target qubit lost")
         return result, early_flag, time.time() - t1
 
     meas_reduced = update_measurements_after_losses(measurements, lost_qubits, m)
@@ -483,7 +484,7 @@ def generalised_spf_logical(tableau : np.ndarray,
 
 
 def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
-                    target_qubit: int = None,anti_commut_iter: int = 10,
+                    target_qubit: int = None, anti_commut_iter: int = 100,
                     correct_for_lost_indices: bool = True,
                     max_iter: int = 100,row_reduce:bool=False,logical_qubit:int=0):
     #logical_qubit: which of the logical qubits to choose from, by default 0
@@ -532,7 +533,7 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
     T_clean, logi_commute_clean, logi_anticommute_clean, indices, success = update_T_and_logi_after_loss(T, [X0, Z0], lost_qubits, reduce=row_reduce)
 
     if not success:
-        print('could not clean logical')
+        # print('could not clean logical')
         return result
 
     _, m_remain = T_clean.shape #number of remaining stabilisers changes
@@ -577,7 +578,7 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
         remaining_logicals=additional_logicals, o=target_reduced, max_iter=max_iter) #finds logical anti_commuting with Z
 
     if X_short_first is None: #decoder failed
-        print("no short X found")
+        # print("no short X found")
         return result
 
 
@@ -602,16 +603,23 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
                     Z_short_second = None
                     break
 
-                Z_short_second = sc.find_anti_commuting_logi_at_O(T_clean, X_short_first,additional_logicals+[Z_logical_qubit],  target_reduced)
+                Z_short_second = sc.find_anti_commuting_logi_at_O(T_clean,
+                                            X_short_first,
+                                            additional_logicals+[Z_logical_qubit],
+                                            target_reduced)
                 if Z_short_second is not None:
                     break
 
     else:
 
-        Z_short_second = dc.find_short_second_logical_in_coset(T_clean, X_short_first,Z_logical_qubit,additional_logicals, max_iter=max_iter)
+        Z_short_second = dc.find_short_second_logical_in_coset(T_clean,
+                                            X_short_first,
+                                            Z_logical_qubit,
+                                            additional_logicals,
+                                            max_iter=max_iter)
 
     if Z_short_second is None:
-        print('could not find Z_short second')
+        # print('could not find Z_short second')
         return result
 
 
