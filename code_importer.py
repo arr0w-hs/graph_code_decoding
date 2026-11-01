@@ -6,7 +6,6 @@ from qecsim.models.rotatedplanar import RotatedPlanarCode
 from qecsim.models.toric import ToricCode
 from qecsim.models.rotatedtoric import RotatedToricCode
 import tableau as ta
-from typing import Literal
 
 
 def make_qecsim_code(name: str, d: int = 3):
@@ -178,3 +177,46 @@ def bb_tableau(lm_tuple:tuple):
     T=T[np.any(np.asarray(T),axis=1)] #keep only non-zero rows of T
     return None,None,T, None, None #this does not return logical x and z! Will be computed later, this is just to match the output
     #of the other functions
+
+def color_code_distance(n: int) -> int:
+    """
+    Return the distance d of the 6.6.6 triangular colour code with n qubits,
+    inverting n = (3d^2 + 1)/4. Raises ValueError if no such code exists.
+    """
+    if not isinstance(n, int):
+        raise TypeError("n must be an integer")
+
+    d = round(((4 * n - 1) / 3) ** 0.5)
+    if d < 3 or d % 2 == 0 or (3 * d * d + 1) // 4 != n:
+        valid = [(3 * k * k + 1) // 4 for k in range(3, 16, 2)]
+        raise ValueError(
+            f"No triangular colour code with n={n}. Valid n: {valid}, ..."
+        )
+    return d
+
+def color_code(n: int):
+    d = color_code_distance(n)
+    code = Color666Code(d)
+
+    H = np.asarray(code.stabilizers, dtype=np.uint8)
+    Hx = H[:, :n]
+    Hz = H[:, n:]
+
+    logical_x = np.asarray(code.logical_xs[0], dtype=np.uint8)
+    logical_z = np.asarray(code.logical_zs[0], dtype=np.uint8)
+
+    code.validate()
+    assert code.n_k_d == (n, 1, d)
+    assert H.shape == (n - 1, 2 * n)
+
+    return Hx, Hz, H, logical_x, logical_z
+
+def color_code_sizes(count: int, d_min: int = 3) -> np.ndarray:
+    """
+    Return the first `count` valid qubit numbers n of the 6.6.6 triangular
+    colour code, starting from distance d_min (must be odd, >= 3).
+    """
+    if d_min < 3 or d_min % 2 == 0:
+        raise ValueError("d_min must be odd and >= 3")
+    ds = d_min + 2 * np.arange(count)
+    return (3 * ds**2 + 1) // 4

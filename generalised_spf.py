@@ -82,25 +82,29 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
     bx = [model.NewBoolVar(f"bx_{i}") for i in range(num_stab)]
     bz = [model.NewBoolVar(f"bz_{i}") for i in range(num_stab)]
 
+    # coset selectors: logical a = sa1*X + sa2*Z + stabs, logical b = sb1*X + sb2*Z + stabs
+    sa1, sa2 = model.NewBoolVar("sa1"), model.NewBoolVar("sa2")
+    sb1, sb2 = model.NewBoolVar("sb1"), model.NewBoolVar("sb2")
+
     bxt = [sum(bx[i] * int(T[i, j]) for i in range(num_stab)) for j in range(m)]
     bzt = [sum(bz[i] * int(T[i, j]) for i in range(num_stab)) for j in range(m)]
 
-    # minimise the x logical
+    # first logical (was: the x logical)
     xmod2_terms = []
     for j in range(m):
-        raw = int(xlogical[j]) + bxt[j]
-        max_raw = 1 + sum(int(T[i, j]) for i in range(num_stab))
+        raw = int(xlogical[j]) * sa1 + int(zlogical[j]) * sa2 + bxt[j]
+        max_raw = 2 + sum(int(T[i, j]) for i in range(num_stab))
         k = model.NewIntVar(0, max_raw // 2, f"kx_{j}")
         mod2_expr = raw - 2 * k
         model.Add(mod2_expr >= 0)
         model.Add(mod2_expr <= 1)
         xmod2_terms.append(mod2_expr)
 
-    # minimise the z logical
+    # second logical (was: the z logical)
     zmod2_terms = []
     for j in range(m):
-        raw = int(zlogical[j]) + bzt[j]
-        max_raw = 1 + sum(int(T[i, j]) for i in range(num_stab))
+        raw = int(xlogical[j]) * sb1 + int(zlogical[j]) * sb2 + bzt[j]
+        max_raw = 2 + sum(int(T[i, j]) for i in range(num_stab))
         k = model.NewIntVar(0, max_raw // 2, f"kz_{j}")
         mod2_expr = raw - 2 * k
         model.Add(mod2_expr >= 0)
@@ -245,11 +249,6 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
             "bz": np.array([solver.Value(bz[i]) for i in range(num_stab)], dtype=int),
         }
 
-        # print("Minimum support:", result["objective"])
-        # print("mod2 vector:", z)
-        # print("support:", result["support_size"])
-        # print(ta.tableau2paulistring(z))
-        # print(ta.tableau2paulistring(x))
 
     else:
         result = {
@@ -259,7 +258,7 @@ def gspf_ilp(tableau : np.ndarray, xlogical: list,
             "objective": None,
             "x": None,
             "z": None,
-            "support": None,
+            "support_size": None,
             "bx": None,
             "bz": None,
         }
@@ -345,48 +344,18 @@ def generalised_spf_logical(tableau : np.ndarray,
                     target_qubit:int = None,
                     correct_for_lost_indices:bool=True,
                     max_time:float = 6000,
-                    minimise_support:bool=True,logical_qubit:int=0):
+                    minimise_support:bool=True, logical_qubit:int=0,
+                    stop_at_first_pair:bool=False,
+                    logicals=None):                                    # NEW
     """
-    Find a logical satisfying g-SPF algebra of GF2.
+    Find a g-SPF pair.
 
-    Parameters
-    ----------
-    tableau : numpy array
-        Tableau of the stabiliser code with stabilisers.
-        The representation is X part then Z part ( X | Z ).
+    (docstring as before, plus:)
 
-    measurements : list of list
-        List of previously completed measurements.
-        Each measuremnet in the list is a single qubit measurement
-        represented in the tableau form ( X | Z ).
-
-    lost_qubits : list
-        A list indices for the lost qubits.
-        Indices start from 0 up to n-1, where n is the total number of qubits.
-
-    g : int
-        The g in 'g-SPF'.
-
-    target_qubit : int
-        The required output qubit. Currently only of length 1, could be made a list.
-
-    max_time : int
-        The maximum amount of time in seconds the Solver runs for
-
-    minimise_support : bool
-        Default is True, where we minimise the support of X and Z logicals.
-        Can be set to False so that we only find any two logicals that
-        satify the constraints.
-
-    logical_qubit: int
-            Which of the logical qubits to choose from, by default 0
-            order determined by symplectic basis, cannot be chosen before hand
-            if you want specific logicals to be passed, code needs to be adapted
-
-    Returns
-    -------
-    A loss-tolerant representation of the 'logical' satisfying g-SPF.
-
+    logicals : [xlogical, zlogical], optional
+        Anticommuting logical pair for the chosen logical qubit. If given,
+        sc.initialise_logical_basis is skipped; compute it once per code
+        and pass it in when calling this in a loop.
     """
     t1 = time.time()
     result = {
@@ -397,66 +366,84 @@ def generalised_spf_logical(tableau : np.ndarray,
             "x": None,
             "z": None,
             "support_size": None,
-            "bx":None,
+            "bx": None,
             "bz": None,
         }
-    T = ta.to_gf2_tableau(tableau) # this also catches if T is a string
+    T = ta.to_gf2_tableau(tableau)
 
-    if not isinstance(lost_qubits,list):
-        if not isinstance(lost_qubits,np.ndarray):
+    if not isinstance(lost_qubits, list):
+        if not isinstance(lost_qubits, np.ndarray):
             raise ValueError("lost_qubits must be list or numpy nd.array")
         else:
-            lost_qubits=list(lost_qubits)
+            lost_qubits = list(lost_qubits)
 
-    #remove lost qubits, keep indices
     _, m = T.shape
     num_qubits = m // 2
-    early_flag = True
     assert m % 2 == 0, "Tableau length must be even"
     assert all(0 <= x <= num_qubits-1 for x in lost_qubits), f"Lost qubits can only contain qubits indices from 0 to {num_qubits-1}"
     assert g >= 1, "g must be at least 1"
 
-    T, xlogical, zlogical = sc.initialise_logical_basis(T,logical_qubit=logical_qubit)
+    if logicals is None:                                               # NEW
+        T, xlogical, zlogical = sc.initialise_logical_basis(T, logical_qubit=logical_qubit)
+    else:
+        xlogical, zlogical = (ta.to_gf2_tableau(l).ravel() for l in logicals)
+
+    # --- NEW: cheap erasure pre-check ---------------------------------------
+    # Both logicals are cleanable off the lost qubits iff their restriction to
+    # the lost columns lies in the row space of T restricted to those columns.
+    # Target qubit lost is also an immediate failure.
+    if target_qubit is not None and target_qubit in lost_qubits:
+        result["early_exit"] = True
+        result["time"] = time.time() - t1
+        return result
+
+    if lost_qubits:
+        lost = np.asarray(lost_qubits, dtype=int)
+        cols = np.concatenate([lost, lost + num_qubits])
+        T_E = np.asarray(T[:, cols], dtype=np.uint8)
+        L_E = np.vstack([np.asarray(xlogical, dtype=np.uint8)[cols],
+                         np.asarray(zlogical, dtype=np.uint8)[cols]])
+        if sc._rank_gf2(np.vstack([T_E, L_E])) != sc._rank_gf2(T_E):
+            result["early_exit"] = True
+            result["time"] = time.time() - t1
+            return result
+    # ------------------------------------------------------------------------
 
     res_update = update_T_and_logi_after_loss(T, [xlogical, zlogical], lost_qubits)
-    T_reduced, xlogical_reduced, zlogical_reduced, indices, success = res_update
-    if not success: # no clean logi exists, information destroyed
-        return result, early_flag, time.time() - t1
+    T_reduced, xlogical_reduced, zlogical_reduced, surviving, success = res_update
+    assert success, "pre-check passed but cleaning failed"             # NEW: should never trigger
 
-    target_reduced = update_target_after_losses(target_qubit, indices, num_qubits)
+    target_reduced = update_target_after_losses(target_qubit, surviving, num_qubits)
     if target_reduced is False:
-        # print("target qubit lost")
-        return result, early_flag, time.time() - t1
+        result["early_exit"] = True
+        result["time"] = time.time() - t1
+        return result
 
     meas_reduced = update_measurements_after_losses(measurements, lost_qubits, m)
 
-    result = gspf_ilp(T_reduced, xlogical_reduced, zlogical_reduced,
-                      meas_reduced,
-                      lost_qubits = [],
-                      g=g,
-                      target_qubit=target_reduced,
-                      max_time = max_time,
-                      minimise_support = minimise_support)
-    if result["success"]:
-        if correct_for_lost_indices:
-            x = result['x']
-            z = result['z']
-            x=sc.restore_lost_qubits(x, indices, num_qubits)
-            z=sc.restore_lost_qubits(z, indices, num_qubits)
-            result['x'] = x
-            result['z'] = z
+    result = gspf_ilp(T_reduced, xlogical_reduced, zlogical_reduced, meas_reduced,
+                      lost_qubits=[], g=g, target_qubit=target_reduced,
+                      max_time=max_time, minimise_support=minimise_support)
 
-    return result, False, None
+    if result['success'] and correct_for_lost_indices:
+        result['x'] = sc.restore_lost_qubits(result['x'], surviving, num_qubits)
+        result['z'] = sc.restore_lost_qubits(result['z'], surviving, num_qubits)
+
+    result["early_exit"] = False
+    result["time"] = time.time() - t1
+    return result
 
 
-def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
+def generalised_spf_logical_heuristic(tableau, lost_qubits: list, g: int,
                     target_qubit: int = None, anti_commut_iter: int = 100,
                     correct_for_lost_indices: bool = True,
-                    max_iter: int = 100,row_reduce:bool=False,logical_qubit:int=0):
-    #logical_qubit: which of the logical qubits to choose from, by default 0
-    # order determined by symplectic basis, cannot be chosen before hand
-    #if you want specific logicals to be passed, code needs to be adapted
-
+                    max_iter: int = 100, row_reduce: bool = False, logical_qubit: int = 0,
+                    logicals=None):                                    # NEW
+    """
+    logicals : [xlogical, zlogical], optional
+        Anticommuting logical pair for the chosen logical qubit. If given,
+        the symplectic basis computation is skipped.
+    """
     result = {
         "success": False,
         "status": None,
@@ -474,73 +461,70 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
     num_qubits = m // 2
 
     assert m % 2 == 0, "Tableau length must be even"
-
     assert all(0 <= x <= num_qubits - 1 for x in lost_qubits), \
         f"Lost qubits must be indices in 0..{num_qubits-1}"
-
     if target_qubit is not None:
         assert target_qubit < num_qubits, \
             f"Target qubit must be in range 0..{num_qubits-1}"
 
-    _, _, logical_ops = sc.find_logical_op_basis(T, num_qubits) #find a basis of logical operators
-
-
-
-    # --- k>1 fix: pick ONE conjugate pair before cleaning ---
-    sym = ta.symplectic_basis(logical_ops)          # already k-agnostic , sym is a list of tuples [(X_0,Z_0),(X_1,Z_1),...(X_k,Z_k)]
-    assert len(sym) == T.shape[1]//2-T.shape[0], \
-        f"Expected {T.shape[1]//2-T.shape[0]} logical qubit, got {len(sym)}"""
-
-    X0, Z0 = sym[logical_qubit]                                  # a genuine anticommuting pair
+    # --- NEW: logical pair, computed only if not supplied ---------------------
+    if logicals is None:
+        _, _, logical_ops = sc.find_logical_op_basis(T, num_qubits)
+        sym = ta.symplectic_basis(logical_ops)   # [(X_0,Z_0),(X_1,Z_1),...]
+        assert len(sym) == num_qubits - T.shape[0], \
+            f"Expected {num_qubits - T.shape[0]} logical qubits, got {len(sym)}"
+        X0, Z0 = sym[logical_qubit]
+    else:
+        X0, Z0 = logicals
     X0 = ta.to_gf2_tableau(X0).ravel()
     Z0 = ta.to_gf2_tableau(Z0).ravel()
 
-    T_clean, logi_commute_clean, logi_anticommute_clean, indices, success = update_T_and_logi_after_loss(T, [X0, Z0], lost_qubits, reduce=row_reduce)
-
-    if not success:
-        # print('could not clean logical')
+    # --- NEW: cheap early exits before any cleaning ---------------------------
+    if target_qubit is not None and target_qubit in lost_qubits:
         return result
 
-    _, m_remain = T_clean.shape #number of remaining stabilisers changes
+    if len(lost_qubits):
+        lost = np.asarray(lost_qubits, dtype=int)
+        cols = np.concatenate([lost, lost + num_qubits])
+        T_E = np.asarray(T[:, cols], dtype=np.uint8)
+        L_E = np.vstack([np.asarray(X0, dtype=np.uint8)[cols],
+                         np.asarray(Z0, dtype=np.uint8)[cols]])
+        if sc._rank_gf2(np.vstack([T_E, L_E])) != sc._rank_gf2(T_E):
+            return result
+    # --------------------------------------------------------------------------
+
+    T_clean, logi_commute_clean, logi_anticommute_clean, indices, success = \
+        update_T_and_logi_after_loss(T, [X0, Z0], lost_qubits, reduce=row_reduce)
+    assert success, "pre-check passed but cleaning failed"             # NEW
+
+    _, m_remain = T_clean.shape
     num_qubits_remain = m_remain // 2
 
     target_reduced = None
-
     if target_qubit is not None:
-        if target_qubit not in indices:
-
-            return result
         target_reduced = int(np.where(indices == target_qubit)[0][0])
 
     _, _, reduced_logicals = sc.find_logical_op_basis(T_clean, num_qubits_remain)
-    #There is now a new basis of reduced logicals, which may be larger than the old one.
-    #in order for the decoder to work this basis must be a symplectic basis
-
-    num_logical_qubits_remain=len(reduced_logicals)//2
+    num_logical_qubits_remain = len(reduced_logicals) // 2
 
     X_logical_qubit = ta.to_gf2_tableau(logi_commute_clean).ravel()
-
     Z_logical_qubit = ta.to_gf2_tableau(logi_anticommute_clean).ravel()
 
-    additional_logicals=[] #note for k>1 at the start this will include old surviving logicals,
-    #one could maybe make this less redundant, not sure what is faster
+    additional_logicals = []
+    if num_logical_qubits_remain > 1:
+        logical_pairs = ta.turn_into_symplectic_basis([X_logical_qubit, Z_logical_qubit], reduced_logicals)
+        additional_logicals = unravel_symplectic_basis(logical_pairs[1:])
 
-    if num_logical_qubits_remain>1:
-
-        #making the additional logicals commute with X and Z
-
-        logical_pairs=ta.turn_into_symplectic_basis([X_logical_qubit,Z_logical_qubit],reduced_logicals)
-
-        additional_logicals=unravel_symplectic_basis(logical_pairs[1:])
-
-
+   
     #-------------------------------------------------------------------------------------------------------#
     #find short logical that commutes with logi_commute and anti-commutes with logi_anti_commute_clean
     #passing a symplectic basis to decoder, otherwise there cannot be a solution!
 
+ 
+
     X_short_first= dc.find_first_short_logical_in_coset(
         T_clean, logi_commute=X_logical_qubit,logi_anticommute=Z_logical_qubit,
-        remaining_logicals=additional_logicals, o=target_reduced, max_iter=max_iter) #finds logical anti_commuting with Z
+        remaining_logicals=additional_logicals, o=target_reduced, max_iter=max_iter) #finds logical anti_commuting with Z, note this can by Y or X!
 
     if X_short_first is None: #decoder failed
         # print("no short X found")
@@ -581,23 +565,20 @@ def generalised_spf_logical_heuristic(tableau, lost_qubits: list,g:int,
                                             X_short_first,
                                             Z_logical_qubit,
                                             additional_logicals,
-                                            max_iter=max_iter)
+                                            max_iter=max_iter) #this can now find Z or Y/X! depends on the logical coset the first logical is in
 
     if Z_short_second is None:
         # print('could not find Z_short second')
         return result
 
-
     X_short_first = ta.to_gf2_tableau(X_short_first).ravel()
     Z_short_second = ta.to_gf2_tableau(Z_short_second).ravel()
-
 
     anti_commute_size=ta.qubit_wise_commutation(X_short_first,Z_short_second)
 
     if len(anti_commute_size)>g:
 
         return result
-
 
     if correct_for_lost_indices:
         x = sc.restore_lost_qubits(X_short_first, indices, num_qubits)

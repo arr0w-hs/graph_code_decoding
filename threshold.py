@@ -5,15 +5,9 @@ import networkx as nx
 import matplotlib.pyplot as plt
 from galois import GF2
 import tableau as ta
-from generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
-from spf_graphs import crazy_graph, sample_lost_nodes
-from decoder_methods import create_graph_code
-
+from generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic,update_T_and_logi_after_loss
 import stabiliser_code as sc
 from galois import GF2
-import codetable_sampler as cs
-from code_importer import rotated_surface_code, surface_code
-
 from multiprocessing import Pool, cpu_count
 from joblib import Parallel, delayed
 from collections import defaultdict
@@ -32,7 +26,6 @@ def run_p(args):
         # for c in lost_cols:
         #     lost_qubits[c] = 1
         #     lost_qubits[c + numq] = 1
-
 
 
         rng = random.Random()
@@ -148,96 +141,260 @@ def tele_rate_plot(gg, num_shots, save=False):
 
     return
 
+def compute_erasure_rate(T, p, num_shots=2000, logical_qubit=0, logicals=None, reduce=False):
+    """
+    Estimate the probability that one logical qubit survives i.i.d. erasure
+    of each physical qubit with probability p, i.e. that both of its logical
+    operators can be cleaned off the lost qubits.
 
-def compute_teleportation_rate_old(T, p, target_qubit = None, g = 1,
-                    max_cache_size = 2000,
-                    method = "gspf",
-                    num_shots = 2000,
-                    minimise_support = True):
+    Parameters
+    ----------
+    T : np.ndarray
+        Stabiliser tableau, shape (n_stab, 2n). Works for k >= 1.
+    p : float
+        Loss probability per qubit.
+    num_shots : int
+        Number of Monte-Carlo samples.
+    logical_qubit : int
+        Which logical qubit to check (index into the symplectic basis
+        built by sc.initialise_logical_basis). Ignored if logicals is given.
+    logicals : [xlogical, zlogical], optional
+        Anticommuting logical pair to use instead of computing one.
+    reduce : bool
+        Passed through to update_T_and_logi_after_loss.
+
+    Returns
+    -------
+    success_rate : float
+    success_rate_sem : float
+    """
+    num_qubits = T.shape[1] // 2
+
+    if logicals is None:
+        T, xlogical, zlogical = sc.initialise_logical_basis(T, logical_qubit=logical_qubit)
+        logicals = [xlogical, zlogical]
+
+    lost_mask = sample_lost_masks(num_qubits, p, num_shots)
+
+    success = 0
+    for ele in range(num_shots):
+        lq = [int(c) for c in np.flatnonzero(lost_mask[ele])]
+        *_, ok = update_T_and_logi_after_loss(T, list(logicals), lq, reduce=reduce)
+        if ok:
+            success += 1
+
+    success_rate = success / num_shots
+    success_rate_sem = np.sqrt(success_rate * (1 - success_rate) / num_shots)
+    return success_rate, success_rate_sem
+
+def compute_erasure_rate_fast(T, p, num_shots=2000, logical_qubit=0, logicals=None):
+    """
+    Same quantity as compute_erasure_rate, via a single GF(2) rank test per shot.
+    """
+    T = np.asarray(T, dtype=np.uint8)
+    num_qubits = T.shape[1] // 2
+
+    if logicals is None:
+        _, xlogical, zlogical = sc.initialise_logical_basis(T, logical_qubit=logical_qubit)
+    else:
+        xlogical, zlogical = logicals
+    L = np.vstack([np.asarray(xlogical, dtype=np.uint8).ravel(),
+                   np.asarray(zlogical, dtype=np.uint8).ravel()])
+
+    lost_mask = sample_lost_masks(num_qubits, p, num_shots)
+
+    success = 0
+    for ele in range(num_shots):
+        lost = np.flatnonzero(lost_mask[ele])
+        if lost.size == 0:
+            success += 1
+            continue
+        cols = np.concatenate([lost, lost + num_qubits])
+        T_E = T[:, cols]
+        if sc._rank_gf2(np.vstack([T_E, L[:, cols]])) == sc._rank_gf2(T_E):
+            success += 1
+
+    rate = success / num_shots
+    sem = np.sqrt(rate * (1 - rate) / num_shots)
+    return rate, sem
+
+import os
+import time
+import numpy as np
+from concurrent.futures import ProcessPoolExecutor
+
+
+def compute_teleportation_rate_with_spf_cache(T, p, target_qubit=None, g=1,
+                    max_cache_size=2000,
+                    method="Hybrid",
+                    sem_target=0.02,
+                    max_shots=1000,
+                    min_shots=100,
+                    batch_size=50,
+                    seed=None,
+                    return_raw=False):
+    """
+    Shots are drawn in batches of batch_size until the standard error of the
+    teleportation rate is <= sem_target (after at least min_shots), or until
+    max_shots is reached. Set sem_target=None to always run max_shots.
+    """
+    if seed is not None:
+        np.random.seed(seed)
 
     cache = []
-    num_qubits=T.shape[1]//2
-    teleportation_rate = []
+    num_qubits = T.shape[1] // 2
     support_list = []
+    rt_list = []
     hits = 0
     solves = 0
     success = 0
-    avg_rt = 0
-    num_runs = 0
-    lost_mask = sample_lost_masks(num_qubits, p, num_shots, exclude=target_qubit)
+    shots = 0
+    heuristic_hits = 0
+    ilp_fallbacks = 0
 
-    for ele in range(num_shots):
+    _, xlogical, zlogical = sc.initialise_logical_basis(T)
+    logicals = [xlogical, zlogical]
 
-        lq = np.flatnonzero(lost_mask[ele])
-        lost_set = set(int(c) for c in lq)
+    def run_heuristic(lq):
+        return generalised_spf_logical_heuristic(T, lq, g, target_qubit=target_qubit,
+                                                 logicals=logicals)
 
+    def run_gspf(lq):
+        return generalised_spf_logical(T, [], lq, g, target_qubit=target_qubit,
+                                       minimise_support=False, logicals=logicals,
+                                       stop_at_first_pair=True)
 
-        hit = False
-        for supp in cache:
-            if lost_set.isdisjoint(supp):
-                hit = True
-                break
+    def current_sem():
+        r = success / shots
+        return np.sqrt(r * (1 - r) / shots)
 
-        if hit:
-            hits += 1
-            success += 1                      # success (a valid pattern survives)
-            continue
+    while shots < max_shots:
+        n_batch = min(batch_size, max_shots - shots)
+        lost_mask = sample_lost_masks(num_qubits, p, n_batch, exclude=target_qubit)
 
+        for ele in range(n_batch):
+            shots += 1
+            lq = np.flatnonzero(lost_mask[ele])
+            lost_set = set(int(c) for c in lq)
 
-        solves += 1
-        if method == "Heuristic":
-            t1 = time.time()
-            res = generalised_spf_logical_heuristic(T, lq, target_qubit=target_qubit) # this assumes no meas have happened
-            rt = (time.time()-t1)
+            if any(lost_set.isdisjoint(supp) for supp in cache):
+                hits += 1
+                success += 1
+                continue
 
-        elif method == "g-SPF":
-            meas=[]
-            t2 = time.time()
-            res = generalised_spf_logical(T, meas, lq, g, target_qubit=target_qubit, minimise_support=minimise_support)
-            rt = (time.time()-t2)
+            solves += 1
+            t0 = time.time()
 
-        elif method == "ILP":
-            meas = []
-            t3 = time.time()
-            T = GF2(T)
-            _,_,logicals = sc.find_logical_op_basis(T, num_qubits)
-            xlogi = ta.to_gf2_tableau(logicals[0])
-            zlogi = ta.to_gf2_tableau(logicals[1])
-            res = gspf_ilp(T, xlogi, zlogi, meas, lq, g, target_qubit=target_qubit, minimise_support=minimise_support)
-            rt = (time.time()-t3)
-        else:
-            raise AssertionError ("wrong method")
+            if method == "Heuristic":
+                res = run_heuristic(lq)
+            elif method == "g-SPF":
+                res = run_gspf(lq)
+            elif method == "Hybrid":
+                res = run_heuristic(lq)
+                if res["success"]:
+                    heuristic_hits += 1
+                else:
+                    ilp_fallbacks += 1
+                    res = run_gspf(lq)
+            elif method == "ILP":
+                T_gf2 = GF2(T)
+                _, _, basis = sc.find_logical_op_basis(T_gf2, num_qubits)
+                xlogi = ta.to_gf2_tableau(basis[0])
+                zlogi = ta.to_gf2_tableau(basis[1])
+                res = gspf_ilp(T_gf2, xlogi, zlogi, [], lq, g,
+                               target_qubit=target_qubit, minimise_support=False)
+            else:
+                raise ValueError(f"unknown method {method!r}")
 
-        avg_rt += rt
-        if res["success"]:
-            success += 1
+            rt_list.append(time.time() - t0)
 
-            # --- cache the found pattern (full-width x, z) ---
+            if res["success"]:
+                success += 1
+                supp = sc.pair_support(res["x"], res["z"], target_qubit)
+                if supp is not None:
+                    support_list.append(len(supp))
+                    if supp not in cache:
+                        cache.append(supp)
+                        if len(cache) > max_cache_size:
+                            cache.pop(0)
 
-            supp = sc.pair_support(res["x"], res["z"], target_qubit)
-            support_list.append(len(supp))
+        if sem_target is not None and shots >= min_shots and current_sem() <= sem_target:
+            break
 
-            if supp is not None and supp not in cache:
-                cache.append(supp)
-                if len(cache) > max_cache_size:
-                    cache.pop(0)         # FIFO eviction
-            # ------------------------------------------------
+    if return_raw:
+        return success, shots, rt_list, support_list, cache, heuristic_hits, ilp_fallbacks
 
-    teleportation_rate=success/num_shots
-    avg_rt /= solves
+    return _summarise(success, shots, rt_list, support_list, cache,
+                      heuristic_hits, ilp_fallbacks, method)
+
+def _summarise(success, num_shots, rt_list, support_list, cache,
+               heuristic_hits, ilp_fallbacks, method):
+    """Turn raw per-shot data into the usual summary tuple."""
+    teleportation_rate = success / num_shots
+    teleportation_rate_sem = np.sqrt(teleportation_rate * (1 - teleportation_rate) / num_shots)
+
+    if len(rt_list) == 0:
+        avg_rt, rt_sem = "Nan", "Nan"
+    else:
+        avg_rt = np.mean(rt_list)
+        rt_sem = np.std(rt_list, ddof=1) / np.sqrt(len(rt_list)) if len(rt_list) > 1 else 0.0
 
     if len(support_list) == 0:
-        avg_supp = "Nan"
+        avg_supp, supp_sem = "Nan", "Nan"
     else:
         avg_supp = np.mean(support_list)
-    # print(f"cache hits: {hits}, solves: {solves}, hit rate: {hits/(hits+solves):.3f}")
+        supp_sem = np.std(support_list, ddof=1) / np.sqrt(len(support_list)) if len(support_list) > 1 else 0.0
 
-    return teleportation_rate, cache, avg_rt, avg_supp
+    if method == "Hybrid":
+        solves = len(rt_list)
+        print(f"[Hybrid] heuristic settled {heuristic_hits}/{solves} solves, "
+              f"ILP fallback on {ilp_fallbacks}")
 
+    return teleportation_rate, teleportation_rate_sem, cache, avg_rt, rt_sem, avg_supp, supp_sem
+
+
+# --- parallel driver ---------------------------------------------------------
+
+def _run_chunk(args):
+    T, p, target_qubit, g, max_cache_size, method, sem_target, max_shots, min_shots, batch_size, seed = args
+    return compute_teleportation_rate_with_spf_cache(
+        T, p, target_qubit=target_qubit, g=g, max_cache_size=max_cache_size,
+        method=method, sem_target=sem_target, max_shots=max_shots,
+        min_shots=min_shots, batch_size=batch_size, seed=seed, return_raw=True)
+
+
+def compute_teleportation_rate_parallel(T, p, target_qubit=None, g=1,
+                                        max_cache_size=2000, method="Hybrid",
+                                        sem_target=0.02, max_shots=1000, min_shots=100,
+                                        batch_size=50, n_workers=None, seed=0):
+    n_workers = n_workers or os.cpu_count()
+    per_max = [max_shots // n_workers + (i < max_shots % n_workers) for i in range(n_workers)]
+    per_min = max(1, min_shots // n_workers)
+    worker_sem = None if sem_target is None else sem_target * np.sqrt(n_workers)
+    jobs = [(T, p, target_qubit, g, max_cache_size, method,
+             worker_sem, k, per_min, batch_size, seed + i)
+            for i, k in enumerate(per_max) if k > 0]
+
+    with ProcessPoolExecutor(max_workers=len(jobs)) as ex:
+        outs = list(ex.map(_run_chunk, jobs))
+
+    success = sum(o[0] for o in outs)
+    shots = sum(o[1] for o in outs)
+    rt_list = [t for o in outs for t in o[2]]
+    support_list = [s for o in outs for s in o[3]]
+    cache = list({supp for o in outs for supp in o[4]})
+    heuristic_hits = sum(o[5] for o in outs)
+    ilp_fallbacks = sum(o[6] for o in outs)
+
+    return _summarise(success, shots, rt_list, support_list, cache,
+                      heuristic_hits, ilp_fallbacks, method)
 
 
 if __name__ == "__main__":
-    print()
+    pass
+
+##########################################################################################################################################
+ 
 #     from pathlib import Path
 
 #     plt.figure()

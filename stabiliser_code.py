@@ -188,6 +188,25 @@ def rank_F2(row_space):
 
     return row_space_rank
 
+def _rank_gf2(M):
+    """Rank over GF(2) of a 0/1 numpy array, by in-place elimination."""
+    M = np.array(M, dtype=np.uint8) % 2
+    rows, cols = M.shape
+    r = 0
+    for c in range(cols):
+        piv = np.nonzero(M[r:, c])[0]
+        if piv.size == 0:
+            continue
+        piv = piv[0] + r
+        if piv != r:
+            M[[r, piv]] = M[[piv, r]]
+        mask = M[:, c].astype(bool)
+        mask[r] = False
+        M[mask] ^= M[r]
+        r += 1
+        if r == rows:
+            break
+    return r
 
 def find_ker_minus_rowspace(M, CSS: bool = False):
     M = ta.to_gf2_tableau(M)
