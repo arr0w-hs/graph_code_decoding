@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graph-code-decoding"
+version = "0.1.0"
+description = "Loss-tolerant measurements and fusions on graph codes"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "networkx", "galois"]
+
+[project.optional-dependencies]
+fast = ["numba"]                     # gcd.unheralded.values.vdcfast / vdccont
+ilp = ["ortools"]                    # stabiliser_code, generalised_spf
+codes = ["qecsim", "ldpc"]           # code_importer, decoder_methods
+plots = ["matplotlib", "pandas"]
+test = ["pytest"]
+
+[tool.setuptools]
+# the shared top-level modules stay flat; installing them makes them importable
+# from scripts/, notebooks/ and tests/ without PYTHONPATH
+py-modules = [
+    "tableau", "stabiliser_code", "generalised_spf", "gspf_tests", "code_importer",
+    "codetable_sampler", "decoder_methods", "spf_graphs", "short_logical",
+    "gspf_one_logical", "threshold",
+]
+
+[tool.setuptools.packages.find]
+include = ["gcd*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

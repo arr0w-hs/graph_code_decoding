@@ -233,3 +233,6 @@ threshold.ipynb
 *.synctex.gz
 *.bbl
 *.blg
+
+# large local results (pools, logs)
+results/value_rollout/
