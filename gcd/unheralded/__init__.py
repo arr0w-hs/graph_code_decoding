@@ -1,7 +1,12 @@
 """Measurement policies under unheralded loss.
 
-  core                  operator tables, exact optimum, union bounds, policies,
-                        simulation (import as `from gcd.unheralded import core as U`)
+  core                  re-exports everything below; `from gcd.unheralded import core as U`
+  tables                OperatorTable (g-SPF pairs and per-qubit data), state codes
+  exact                 exact optimum by backward induction
+  unions                values of a route pool: coverage, exact union, LP, lpx, ...
+  policies              one-step, tree/rollout, count, refresh, escalation policies
+  simulate              run_trial, heralded references, loss sampling; demo:
+                        python -m gcd.unheralded.simulate
   measurement_sequence  running a g-SPF measurement sequence
   infobound             information-relaxation upper bounds on the optimum
   automorphism          code automorphisms and what the policies can do with them
