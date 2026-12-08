@@ -127,10 +127,33 @@ def violation(anti_n, anti_mask, g, target=None):
 # --------------------------------------------------------------------------
 # Problem reduction: strip lost qubits, mirroring generalised_spf_logical
 # --------------------------------------------------------------------------
+_BASIS_CACHE = {}
+
+
+def logical_basis(T, logical_qubit=0):
+    """`sc.initialise_logical_basis`, computed once per code.
+
+    It costs ~280 ms at n=49 and does not depend on the loss pattern, yet
+    `reduce_problem` needed it on every call -- which made it ~2/3 of the cost
+    of every mid-sequence search. Copies are returned, so callers that modify
+    their inputs cannot corrupt the cache.
+    """
+    T = np.asarray(T)
+    key = (T.shape, T.tobytes(), logical_qubit)
+    hit = _BASIS_CACHE.get(key)
+    if hit is None:
+        if len(_BASIS_CACHE) > 64:
+            _BASIS_CACHE.clear()
+        T2, xlog, zlog = sc.initialise_logical_basis(T, logical_qubit=logical_qubit)
+        hit = (np.array(T2), np.array(xlog), np.array(zlog))
+        _BASIS_CACHE[key] = hit
+    return hit[0].copy(), hit[1].copy(), hit[2].copy()
+
+
 def reduce_problem(tableau, lost_qubits, logical_qubit=0):
     """Returns (T_red, x_red, z_red, indices), or None if no clean logical exists."""
     T = ta.to_gf2_tableau(tableau)
-    T2, xlog, zlog = sc.initialise_logical_basis(T, logical_qubit=logical_qubit)
+    T2, xlog, zlog = logical_basis(T, logical_qubit=logical_qubit)
     T_red, x_red, z_red, indices, ok = update_T_and_logi_after_loss(
         T2, [xlog, zlog], list(lost_qubits))
     if not ok:
@@ -293,6 +316,124 @@ def isd_search(T_red, x_red, z_red, g, target=None, budget=1.0, iters=None,
             "acceptance": accepted / tried if tried else 0.0,
             "stalled": stall is not None and since_gain >= stall,
             "elapsed": time.perf_counter() - t0}
+
+
+# --------------------------------------------------------------------------
+# Lee-Brickell: score every pair within p reduced rows of the information set
+# --------------------------------------------------------------------------
+def _information_set(rows, perm):
+    """Row-reduce with pivots taken qubit by qubit in the order `perm`.
+    Returns (E, piv) in original column indexing."""
+    m = rows.shape[1] // 2
+    order = np.empty(2 * m, dtype=int)
+    order[0::2] = perm
+    order[1::2] = perm + m
+    Ep, pivp = rref_gf2(rows[:, order])
+    E = np.zeros((Ep.shape[0], 2 * m), dtype=np.uint8)
+    E[:, order] = Ep
+    return E, order[pivp].astype(int)
+
+
+def _row_sums(v, E, k):
+    """v plus every sum of exactly k distinct rows of E (k = 0, 1 or 2)."""
+    if k == 0:
+        return v[None, :]
+    if k == 1:
+        return v ^ E
+    i, j = np.triu_indices(E.shape[0], 1)
+    return v ^ E[i] ^ E[j]
+
+
+def _score_pairs(X, Z, m, g, target):
+    """Joint support and g-validity of every pair in X x Z, as (|X|, |Z|) arrays."""
+    xx, xz = X[:, None, :m], X[:, None, m:]
+    zx, zz = Z[None, :, :m], Z[None, :, m:]
+    anti = (xx & zz) ^ (xz & zx)
+    na = anti.sum(axis=2, dtype=np.int64)
+    ok = (na % 2 == 1) & (na <= g)
+    if target is not None:
+        ok &= anti[:, :, target].astype(bool)
+    return (xx | xz | zx | zz).sum(axis=2, dtype=np.int64), ok
+
+
+def lee_brickell_loop(rows, x_seed, z_seed, g, target=None, p=2, slack=2,
+                      budget=1.0, iters=None, repair=True, polish="best", rng=None,
+                      found=None):
+    """Lee-Brickell ISD on a reduced problem, harvesting every valid pair it scores.
+
+    Each elimination reduces both seeds against a random qubit-ordered
+    information set, then scores every pair obtained by adding at most p
+    reduced rows to the two halves together (about 2r^2 pairs for p = 2).
+    Valid pairs within `slack` of the lightest found so far are kept; only the
+    lightest per elimination is polished (`polish="best"`), and repair runs only
+    when no pair in the neighbourhood is valid.
+
+    found: dict {support mask bytes: (support, x, z)} in reduced coordinates;
+    pairs are deduplicated by support here, before any lifting.
+    """
+    if p not in (0, 1, 2):
+        raise ValueError("p must be 0, 1 or 2")
+    rng = np.random.default_rng(rng)
+    m = x_seed.size // 2
+    found = {} if found is None else found
+    splits = [(a, b) for a in range(p + 1) for b in range(p + 1 - a)]
+    t0 = time.perf_counter()
+    lo = None
+    tried = accepted = repaired = 0
+    while True:
+        if iters is not None:
+            if tried >= iters:
+                break
+        elif time.perf_counter() - t0 > budget:
+            break
+        tried += 1
+
+        perm = rng.permutation(m)
+        if target is not None:
+            perm = np.concatenate([perm[perm != target], [target]])
+        E, piv = _information_set(rows, perm)
+        xr, zr = reduce_vector(x_seed, E, piv), reduce_vector(z_seed, E, piv)
+
+        Xs = [_row_sums(xr, E, a) for a in range(p + 1)]
+        Zs = [_row_sums(zr, E, b) for b in range(p + 1)]
+        hits = []
+        for a, b in splits:
+            supp, ok = _score_pairs(Xs[a], Zs[b], m, g, target)
+            if ok.any():
+                I, J = np.nonzero(ok)
+                hits.append((supp[I, J], Xs[a][I], Zs[b][J]))
+
+        if hits:
+            here = min(int(h[0].min()) for h in hits)
+            lo = here if lo is None else min(lo, here)
+            keep = [h[0] <= lo + slack for h in hits]
+            X = np.vstack([h[1][k] for h, k in zip(hits, keep)])
+            Z = np.vstack([h[2][k] for h, k in zip(hits, keep)])
+            if len(X) == 0:
+                continue
+        elif repair:
+            x, z, ok = repair_pair(rows, xr, zr, g, target)
+            if not ok:
+                continue
+            repaired += 1
+            X, Z = x[None, :].copy(), z[None, :].copy()
+        else:
+            continue
+        accepted += 1
+
+        if polish != "none":
+            S = support_and_anti(X, Z, m)[0]
+            for k in (range(len(X)) if polish == "all" else [int(np.argmin(S))]):
+                X[k], Z[k] = shorten_pair(rows, X[k], Z[k], g, target)
+        S = support_and_anti(X, Z, m)[0]
+        lo = int(S.min()) if lo is None else min(lo, int(S.min()))
+        mask = (X[:, :m] | X[:, m:] | Z[:, :m] | Z[:, m:]) != 0
+        for key, x, z, s in zip((row.tobytes() for row in mask), X, Z, S.tolist()):
+            if key not in found:
+                found[key] = (s, x.copy(), z.copy())
+
+    return {"found": found, "iters": tried, "accepted": accepted,
+            "repaired": repaired, "elapsed": time.perf_counter() - t0}
 
 
 def isd_shortest_logical(tableau, lost_qubits, g, target_qubit=None,

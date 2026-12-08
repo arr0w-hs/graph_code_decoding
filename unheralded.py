@@ -235,7 +235,27 @@ class OperatorTable:
 # --------------------------------------------------------------------------
 # The exact optimum: backward induction over the MDP
 # --------------------------------------------------------------------------
-def exact_optimum(table, p, trust_output=True, return_values=False):
+def _untested_union(bits, p):
+    """Pr[some set in `bits` (int64 masks) has every qubit alive]. Exact, by
+    summing over the loss patterns of the qubits involved (few: these are
+    untested anticommutation sets)."""
+    bits = np.unique(np.asarray(bits, dtype=np.int64))
+    if (bits == 0).any():
+        return 1.0
+    u = int(np.bitwise_or.reduce(bits))
+    qs = [q for q in range(63) if (u >> q) & 1]
+    k = len(qs)
+    pats = np.arange(1 << k, dtype=np.int64)
+    L = np.zeros(1 << k, dtype=np.int64)
+    for j, q in enumerate(qs):
+        L |= ((pats >> j) & 1) << q
+    alive = ((bits[:, None] & L[None, :]) == 0).any(axis=0)
+    cnt = popcount(pats)
+    return float((p ** cnt * (1.0 - p) ** (k - cnt))[alive].sum())
+
+
+def exact_optimum(table, p, trust_output=True, return_values=False,
+                  exact_done=False):
     """Optimal completion probability, and the optimal action at each state.
 
     Backward induction over the MDP, memoised on the per-qubit status vector.
@@ -249,6 +269,12 @@ def exact_optimum(table, p, trust_output=True, return_values=False):
     can be skipped, since measuring it changes nothing; and a basis no usable
     operator carries keeps only the operators acting as I there, a subset of
     those that simply avoid q, so it is dominated by not measuring q at all.
+
+    Under trust_output=False a finished state is worth the chance that the
+    untested anticommutation qubits survive. By default that is the best single
+    finished operator's, which slightly under-values a state with several;
+    `exact_done=True` takes the exact union over all of them, which is what
+    `run_trial` checks, and makes this the matching reference.
 
     Returns (value, policy) with policy mapping a state tuple to (q, P), or
     (value, policy, values) when `return_values`, where `values` is the whole
@@ -312,8 +338,11 @@ def exact_optimum(table, p, trust_output=True, return_values=False):
             else:
                 # the anticommutation set was never measured, so never tested
                 untested = antifree_bits[done] & ~np.int64(meas_bits)
-                cnt = np.array([bin(int(v)).count("1") for v in untested])
-                best = float((q_one ** cnt).max())
+                if exact_done:
+                    best = _untested_union(untested, p)
+                else:
+                    cnt = np.array([bin(int(v)).count("1") for v in untested])
+                    best = float((q_one ** cnt).max())
             if best >= 1.0:
                 memo[state] = best
                 return best
@@ -359,12 +388,28 @@ def exact_optimum(table, p, trust_output=True, return_values=False):
 # --------------------------------------------------------------------------
 class _BasePolicy:
     name = "base"
+    # an `automorphism.Symmetry`; when set, candidate actions are cut to one per
+    # orbit of the symmetries fixing the current state. Exact only on a table
+    # closed under the group (`Symmetry.close`).
+    symmetry = None
 
     def __init__(self, table):
         self.table = table
 
     def reset(self):
         pass
+
+    def candidate_actions(self, measured, dead_mask, live):
+        """`actions`, reduced to orbit representatives when a symmetry is set.
+
+        Two actions related by a symmetry that fixes the state are worth the
+        same, so scoring one per orbit loses nothing; a shortlist taken over the
+        representatives then covers more distinct actions at the same length.
+        """
+        acts = self.actions(measured, dead_mask, live)
+        if self.symmetry is None or len(acts) <= 1:
+            return acts
+        return self.symmetry.orbit_representatives(acts, measured, dead_mask)
 
     def actions(self, measured, dead_mask, live):
         """Distinct (qubit, basis) pairs offered by the live operators.
@@ -386,6 +431,17 @@ class _BasePolicy:
             for P in np.unique(here):
                 out[(int(q), int(P))] = np.nonzero(col & (t.basis[:, q] == P))[0]
         return out
+
+
+def _shortlist(table, acts, top_actions):
+    """Candidate actions, cut to the `top_actions` whose lightest offering
+    operator is shortest. Sorted by (qubit, basis) when not cut."""
+    cand = sorted(acts)
+    if top_actions is not None and len(cand) > top_actions:
+        w = table.weights
+        cand.sort(key=lambda a: (int(w[acts[a]].min()), a))
+        cand = cand[:top_actions]
+    return cand
 
 
 class FirstPolicy(_BasePolicy):
@@ -458,8 +514,9 @@ class LookaheadPolicy(_BasePolicy):
     name = "lookahead"
 
     def __init__(self, table, samples=512, cap=256, top_actions=None,
-                 exact_below=13, rng=None, trust_output=True):
+                 exact_below=13, rng=None, trust_output=True, symmetry=None):
         super().__init__(table)
+        self.symmetry = symmetry
         self.samples = samples
         self.cap = cap
         self.top_actions = top_actions
@@ -521,29 +578,28 @@ class LookaheadPolicy(_BasePolicy):
         hit = (W[:, idx].astype(np.uint8) @ L[:, idx].astype(np.uint8).T) == 0
         return float(hit.any(axis=0).mean())
 
-    def choose(self, measured, dead_mask, live, p):
-        t = self.table
-        acts = self.actions(measured, dead_mask, live)
-        if not acts:
-            return None
-        if len(acts) == 1:
-            return next(iter(acts))
+    sense = +1
 
-        # scoring every action gets expensive at n=25 and up, so optionally
-        # shortlist on the cheap myopic criterion first -- the lightest operator
-        # offering the action -- and spend the lookahead on those
-        cand = sorted(acts)
-        if self.top_actions is not None and len(cand) > self.top_actions:
-            w = t.weights
-            cand.sort(key=lambda a: (int(w[acts[a]].min()), a))
-            cand = cand[:self.top_actions]
+    def score(self, measured, dead_mask, live, p, cand=None):
+        """(cand, values): the lookahead value of each candidate action.
+
+        `cand=None` scores the policy's own shortlist; a caller combining
+        policies can pass its own candidates instead.
+        """
+        t = self.table
+        if cand is None:
+            # scoring every action gets expensive at n=25 and up, so optionally
+            # shortlist on the cheap myopic criterion first -- the lightest
+            # operator offering the action -- and spend the lookahead on those
+            acts = self.candidate_actions(measured, dead_mask, live)
+            cand = _shortlist(t, acts, self.top_actions)
 
         base, _ = self._requirements(measured, dead_mask)
         # one draw for the whole decision: q leaves the untouched set in both
         # branches, so the same matrix serves every action and both outcomes
         L = self.rng.random((self.samples, t.n)) < p
 
-        best, best_a = -1.0, None
+        vals = []
         for (q, P) in cand:
             b = base.copy()
             b[:, q] = False                  # q is settled either way
@@ -553,10 +609,18 @@ class LookaheadPolicy(_BasePolicy):
             v_alive = self._union(live & keep, b, p, L=L)
             # dead: q is unusable, so operators touching it die
             v_dead = self._union(live & ~t.supp[:, q], b, p, L=L)
-            v = (1.0 - p) * v_alive + p * v_dead
-            if v > best:
-                best, best_a = v, (q, P)
-        return best_a
+            vals.append((1.0 - p) * v_alive + p * v_dead)
+        return cand, np.asarray(vals, dtype=float)
+
+    def choose(self, measured, dead_mask, live, p):
+        acts = self.candidate_actions(measured, dead_mask, live)
+        if not acts:
+            return None
+        if len(acts) == 1:
+            return next(iter(acts))
+        cand, vals = self.score(measured, dead_mask, live, p,
+                                cand=_shortlist(self.table, acts, self.top_actions))
+        return cand[int(np.argmax(vals))]
 
 
 # --------------------------------------------------------------------------
@@ -572,7 +636,60 @@ def popcount(x):
             + _POP16[(x >> 32) & 0xFFFF] + _POP16[(x >> 48) & 0xFFFF])
 
 
-def union_exact(req_bits, p, m=12):
+def _coverage_pick(req_bits, w, p, m, scan=128, return_gains=False):
+    """Up to m requirement sets chosen greedily for what they add to the union.
+
+    The exact gain of adding R to the chosen family F is Pr[R alive, no member
+    of F alive], an inclusion-exclusion over F per candidate. This factorises
+    it as if the chosen sets failed independently given R:
+
+        gain(R) = (1-p)^|R| * prod_j (1 - (1-p)^|F_j minus R|),
+
+    (1-p)^|F_j minus R| being Pr[F_j alive | R alive]. A duplicate of a chosen
+    set gains nothing, a set disjoint from all of them keeps its full weight.
+    The running product is updated once per pick, so the fill costs about
+    m * scan operations over the `scan` lightest candidates. With
+    `return_gains` the gain each pick was made at is returned too.
+    """
+    order = np.argsort(w, kind="stable")[:scan]
+    cand = req_bits[order]
+    q = 1.0 - p
+    gain = q ** w[order].astype(float)
+    picked, gains = [], []
+    for _ in range(m):
+        i = int(np.argmax(gain))
+        if gain[i] <= 0.0:
+            break
+        picked.append(i)
+        gains.append(float(gain[i]))
+        gain *= 1.0 - q ** popcount(cand[i] & ~cand).astype(float)
+        gain[i] = -1.0
+    if return_gains:
+        return cand[picked], np.asarray(gains)
+    return cand[picked]
+
+
+def union_coverage(req_bits, p, m=16, scan=128):
+    """Survival of the pool, scored for the length *and* variety of what is left.
+
+    The m operators are taken greedily by `_coverage_pick`: the shortest first,
+    then whichever adds most survival probability given those already taken. An
+    operator contributes (1-p)^length, discounted by its overlap with the
+    better ones -- a near-duplicate of a shorter operator adds almost nothing,
+    one on fresh qubits nearly its full weight -- and the score is the sum,
+    which telescopes to the union under the factorisation the gains assume. No
+    inclusion-exclusion, so m can be larger than `union_exact` affords.
+    """
+    if req_bits.size == 0:
+        return 0.0
+    w = popcount(req_bits)
+    if (w == 0).any():
+        return 1.0
+    _, gains = _coverage_pick(req_bits, w, p, m, scan, return_gains=True)
+    return float(min(gains.sum(), 1.0))
+
+
+def union_exact(req_bits, p, m=12, fill="lightest", scan=128):
     """Pr[some of the m lightest requirement sets is entirely alive]. Exact.
 
     The intersection of ``all of R_i alive`` over i in S is ``all of the union
@@ -591,6 +708,14 @@ def union_exact(req_bits, p, m=12):
 
     Cancellation is not a concern in the affordable range: 2^m terms of
     magnitude <= 1 give an absolute error near 2^m * eps, about 1e-11 at m=16.
+
+    `fill` decides which m sets enter the sum. "lightest" takes the m lightest
+    in table order. That ignores overlap, and ties are common -- at the d=3
+    surface code's first decision 56 sets tie at the cut-off weight -- so the
+    kept sets, and the value, depend on row order: two mirror-image actions
+    scored 0.908 and 0.890 against an exact 0.968 for both. "coverage" fills
+    the slots greedily by `_coverage_pick`, which prefers sets that add
+    survival probability the chosen ones do not already provide.
     """
     if req_bits.size == 0:
         return 0.0
@@ -598,7 +723,11 @@ def union_exact(req_bits, p, m=12):
     if (w == 0).any():
         return 1.0
     m = int(min(m, req_bits.size))
-    bits = req_bits[np.argsort(w, kind="stable")[:m]]
+    if fill == "coverage":
+        bits = _coverage_pick(req_bits, w, p, m, scan)
+        m = bits.size
+    else:
+        bits = req_bits[np.argsort(w, kind="stable")[:m]]
 
     u = np.zeros(1 << m, dtype=np.int64)
     for i in range(m):
@@ -640,6 +769,104 @@ def union_disjoint(req_bits, p, scan=256):
         acc |= m
         q *= 1.0 - (1.0 - p) ** int(w[i])
     return float(1.0 - q)
+
+
+def _minimal_sets(req_bits):
+    """Distinct inclusion-minimal requirement sets, lightest first."""
+    r = np.unique(np.asarray(req_bits, dtype=np.int64))
+    r = r[np.argsort(popcount(r), kind="stable")]
+    keep = np.ones(r.size, dtype=bool)
+    for i in range(r.size):
+        if keep[i]:
+            # proper supersets of r[i] sit later, being heavier
+            sup = (r[i + 1:] & r[i]) == r[i]
+            keep[i + 1:] &= ~sup
+    return r[keep]
+
+
+def union_lp(req_bits, p, scan=256, return_duals=False):
+    """Survival of the pool, certified from below by a weighted fractional packing.
+
+    For i.i.d. loss, Finner's inequality (Hoelder for product measures) gives,
+    for any weights y >= 0 with sum_{i ni q} y_i <= 1 at every qubit q,
+
+        Pr[no set survives] <= prod_i (1 - (1-p)^{|R_i|})^{y_i},
+
+    because "R_i is hit" depends only on the qubits of R_i. The best such bound
+    is a packing LP, the "flow" of the clutter weighted by survival:
+
+        V = 1 - exp(-F),  F = max sum_i y_i c_i,  c_i = -log(1 - (1-p)^{|R_i|}).
+
+    Integral y is a disjoint subfamily, so V >= `union_disjoint`; V never
+    exceeds the true union of the sets it is given. Only distinct minimal
+    sets enter (a superset has smaller c_i and uses more capacity), the
+    `scan` lightest of them. With `return_duals` the qubit prices pi_q are
+    returned too, as a dict {qubit: price}.
+    """
+    if req_bits.size == 0:
+        return (0.0, {}) if return_duals else 0.0
+    w = popcount(req_bits)
+    if (w == 0).any():
+        return (1.0, {}) if return_duals else 1.0
+    r = _minimal_sets(req_bits)[:scan]
+    w = popcount(r)
+    c = -np.log1p(-(1.0 - p) ** w.astype(float))
+    F, duals = _packing_lp(r, c)
+    V = float(-np.expm1(-F))
+    return (V, duals) if return_duals else V
+
+
+def _packing_lp(r, c):
+    """max sum_i c_i y_i over y >= 0 with sum_{i ni q} y_i <= 1 at every qubit.
+    Returns (value, {qubit: dual price})."""
+    if r.size == 1:
+        return float(c[0]), {}
+    used = int(np.bitwise_or.reduce(r))
+    qubits = [q for q in range(used.bit_length()) if (used >> q) & 1]
+    A = np.array([(r >> q) & 1 for q in qubits], dtype=float)
+    from scipy.optimize import linprog
+    res = linprog(-c, A_ub=A, b_ub=np.ones(len(qubits)), bounds=(0, None),
+                  method="highs")
+    if res.status != 0:
+        return float(c.max()), {}
+    return float(-res.fun), {q: float(-u) for q, u in
+                              zip(qubits, res.ineqlin.marginals)}
+
+
+def union_lpx(req_bits, p, m=12, scan=256):
+    """The larger of two certified lower bounds on the survival of the pool.
+
+    `union_lp` (the survival-weighted packing LP) is tight when the routes are
+    spread over different qubits and loose when they overlap heavily, since
+    the capacity constraints then cut every weight to a fraction.
+    `union_exact` over `m` coverage-picked sets is exact for those few sets,
+    which is the overlapping case, and blind to the rest. Both are lower
+    bounds on Pr[some set survives], so the maximum is one too. On the n <= 10
+    benchmark codes (strict convention, g=3) the k=1 rollout with this value
+    falls 0.064 short of the optimum summed over 18 cells, against 0.219 for
+    `union_coverage` and 0.051 for the exact union of the whole pool.
+    """
+    if req_bits.size == 0:
+        return 0.0
+    return max(union_lp(req_bits, p, scan),
+               union_exact(req_bits, p, m=m, fill="coverage"))
+
+
+def max_flow(req_bits, scan=256, n=None):
+    """The fractional packing number tau* of the requirement sets: the note's
+    unweighted "max flow", every route counting 1 whatever its length.
+
+    A count, not a probability: at most the number of qubits involved. An
+    empty requirement set (an operator already complete) makes the packing
+    unbounded; it is returned as `n` + 1 (n defaulting to 63), above any
+    finite value. Only distinct minimal sets enter, the `scan` lightest.
+    """
+    if req_bits.size == 0:
+        return 0.0
+    if (np.asarray(req_bits) == 0).any():
+        return float((63 if n is None else n) + 1)
+    r = _minimal_sets(req_bits)[:scan]
+    return _packing_lp(r, np.ones(r.size))[0]
 
 
 def _pack_losses(rng, samples, n, p):
@@ -798,8 +1025,9 @@ class _TreePolicy(_BasePolicy):
     sense = +1
 
     def __init__(self, table, k=2, eps=0.01, top_actions=10, trust_output=True,
-                 base="min-support", all_bases=False):
+                 base="min-support", all_bases=False, symmetry=None):
         super().__init__(table)
+        self.symmetry = symmetry
         if table.n >= 63:
             raise ValueError("tree policies use int64 masks; need n < 63")
         if base not in ("min-support", "retain"):
@@ -810,18 +1038,22 @@ class _TreePolicy(_BasePolicy):
         self.trust_output = trust_output
         self.base = base
         self.all_bases = all_bases
+        self._build()
+        self.nodes = 0                      # visited leaves, for cost reporting
 
-        t = table
+    def _build(self):
+        """Derived masks. Re-run whenever the table gains operators."""
+        t = self.table
         bit = (1 << np.arange(t.n, dtype=np.int64))
         req = t.supp & ~t.anti
-        if not trust_output:
+        if not self.trust_output:
             req = t.supp.copy()
         req = req.copy()
         if t.target is not None:
             req[:, t.target] = False
         self.req0 = (req.astype(np.int64) * bit).sum(axis=1)
         self.supp_col = {q: t.supp[:, q] for q in range(t.n)}
-        self.nodes = 0                      # visited leaves, for cost reporting
+        self._size = len(t)
 
     # -- pieces subclasses override --------------------------------------
     def _terminal(self, live, req, p):
@@ -886,15 +1118,10 @@ class _TreePolicy(_BasePolicy):
             v_dead = self._tree(ld, rd, p, depth - 1, weight * p)
         return (1.0 - p) * v_alive + p * v_dead
 
-    def choose(self, measured, dead_mask, live, p):
-        t = self.table
-        acts = self.actions(measured, dead_mask, live)
-        if not acts:
-            return None
-        self._begin_decision(p)
+    def _candidates(self, acts):
         cand = sorted(acts)
         if self.top_actions is not None and len(cand) > self.top_actions:
-            w = t.weights
+            w = self.table.weights
             cand.sort(key=lambda a: (int(w[acts[a]].min()), a))
             if self.all_bases:
                 # shortlist by qubit, then keep every basis of the qubits chosen:
@@ -909,9 +1136,11 @@ class _TreePolicy(_BasePolicy):
                 cand = [a for a in cand if a[0] in seen]
             else:
                 cand = cand[:self.top_actions]
-        if len(cand) == 1:
-            return cand[0]
+        return cand
 
+    def _values(self, measured, dead_mask, live, p, cand):
+        if len(self.table) != self._size:
+            self._build()
         clear = np.int64(0)
         for q in measured:
             clear |= np.int64(1 << q)
@@ -919,14 +1148,35 @@ class _TreePolicy(_BasePolicy):
             clear |= np.int64(1 << int(q))
         req = self.req0 & ~clear
 
-        best, best_a = None, None
+        vals = []
         for (q, P) in cand:
             (la, ra), (ld, rd) = self._step(live, req, q, P)
-            v = ((1.0 - p) * self._tree(la, ra, p, self.k - 1, 1.0 - p)
-                 + p * self._tree(ld, rd, p, self.k - 1, p))
-            if best is None or self.sense * v > self.sense * best:
-                best, best_a = v, (q, P)
-        return best_a
+            vals.append((1.0 - p) * self._tree(la, ra, p, self.k - 1, 1.0 - p)
+                        + p * self._tree(ld, rd, p, self.k - 1, p))
+        return np.asarray(vals, dtype=float)
+
+    def score(self, measured, dead_mask, live, p, cand=None):
+        """(cand, values): the tree value of each candidate action, to be
+        maximised if `sense` is +1 and minimised if it is -1.
+
+        `cand=None` scores the policy's own shortlist; a caller combining
+        policies can pass its own candidates instead.
+        """
+        self._begin_decision(p)
+        if cand is None:
+            cand = self._candidates(self.candidate_actions(measured, dead_mask, live))
+        return cand, self._values(measured, dead_mask, live, p, cand)
+
+    def choose(self, measured, dead_mask, live, p):
+        acts = self.candidate_actions(measured, dead_mask, live)
+        if not acts:
+            return None
+        self._begin_decision(p)
+        cand = self._candidates(acts)
+        if len(cand) == 1:
+            return cand[0]
+        vals = self._values(measured, dead_mask, live, p, cand)
+        return cand[int(np.argmax(self.sense * vals))]
 
 
 class RolloutPolicy(_TreePolicy):
@@ -935,21 +1185,28 @@ class RolloutPolicy(_TreePolicy):
     The proposal: no sampling anywhere, so the low-loss regime where the
     Monte-Carlo union goes blind is handled by construction rather than by
     throwing samples at it.
+
+    `fill` chooses the m sets the "ie" terminal keeps (see `union_exact`);
+    "coverage" adds a "c" to the name, roll-iec-k2.
     """
 
     sense = +1
 
     def __init__(self, table, k=2, m=12, terminal="ie", scan=256,
-                 samples=256, rng=None, **kw):
+                 samples=256, rng=None, fill="lightest", **kw):
         super().__init__(table, k=k, **kw)
         if terminal not in ("ie", "disjoint", "cv", "strat"):
             raise ValueError("terminal must be 'ie', 'disjoint', 'cv' or 'strat'")
+        if fill not in ("lightest", "coverage"):
+            raise ValueError("fill must be 'lightest' or 'coverage'")
         self.m = m
+        self.fill = fill
         self.terminal = terminal
         self.scan = scan
         self.samples = samples
         self.rng = np.random.default_rng(rng)
-        tags = {"ie": "ie", "disjoint": "disj", "cv": "cv", "strat": "strat"}
+        tags = {"ie": "iec" if fill == "coverage" else "ie", "disjoint": "disj",
+                "cv": "cv", "strat": "strat"}
         self.name = f"roll-{tags[terminal]}-k{k}"
         self._L = None
 
@@ -971,7 +1228,7 @@ class RolloutPolicy(_TreePolicy):
                             L=self._L)
         if self.terminal == "strat":
             return union_strat(r, p, self.samples, self.scan, rng=self.rng)
-        return union_exact(r, p, self.m)
+        return union_exact(r, p, self.m, fill=self.fill)
 
 
 class KStepLengthPolicy(_TreePolicy):
@@ -1028,8 +1285,9 @@ class CountPolicy(_BasePolicy):
     """
 
     def __init__(self, table, mode="max", weight="count", trust_output=True,
-                 top_actions=None):
+                 top_actions=None, symmetry=None):
         super().__init__(table)
+        self.symmetry = symmetry
         if table.n >= 63:
             raise ValueError("int64 masks; need n < 63")
         if mode not in ("max", "min"):
@@ -1057,23 +1315,40 @@ class CountPolicy(_BasePolicy):
         self.supp_col = {q: t.supp[:, q] for q in range(t.n)}
         self._size = len(t)
 
-    def choose(self, measured, dead_mask, live, p):
-        t = self.table
+    def score(self, measured, dead_mask, live, p, cand=None):
+        """(cand, values): the vote for each candidate action, to be maximised
+        if `sense` is +1 and minimised if it is -1.
+
+        `cand=None` scores the policy's own shortlist; a caller combining
+        policies can pass its own candidates instead.
+        """
+        if len(self.table) != self._size:
+            self._build()
         acts = self.actions(measured, dead_mask, live)
+        if cand is None:
+            cand = _shortlist(self.table,
+                              self.candidate_actions(measured, dead_mask, live),
+                              self.top_actions)
+        if self.weight == "count":
+            return cand, np.array([len(acts.get(a, ())) for a in cand], dtype=float)
+        return cand, self._mass(measured, dead_mask, live, p, cand)
+
+    def choose(self, measured, dead_mask, live, p):
+        acts = self.candidate_actions(measured, dead_mask, live)
         if not acts:
             return None
-        cand = sorted(acts)
-        if self.top_actions is not None and len(cand) > self.top_actions:
-            w = t.weights
-            cand.sort(key=lambda a: (int(w[acts[a]].min()), a))
-            cand = cand[:self.top_actions]
+        cand = _shortlist(self.table, acts, self.top_actions)
         if len(cand) == 1:
             return cand[0]
 
         if self.weight == "count":
             return max(cand, key=lambda a: (self.sense * len(acts[a]),
                                             -a[0], -a[1]))
+        vals = self._mass(measured, dead_mask, live, p, cand)
+        return cand[int(np.argmax(self.sense * vals))]
 
+    def _mass(self, measured, dead_mask, live, p, cand):
+        t = self.table
         clear = np.int64(0)
         for q in measured:
             clear |= np.int64(1 << q)
@@ -1084,7 +1359,7 @@ class CountPolicy(_BasePolicy):
         # the loss branch is the same for every basis at a qubit, so cache it
         dead_val = {}
 
-        best, best_a = None, None
+        vals = []
         for (q, P) in cand:
             keep = (live & ~t.anti[:, q] &
                     ((t.basis[:, q] == 0) | (t.basis[:, q] == P)))
@@ -1093,16 +1368,177 @@ class CountPolicy(_BasePolicy):
                 + pw[keep & ~wants].sum()
             if q not in dead_val:
                 dead_val[q] = pw[live & ~self.supp_col[q]].sum()
-            v = (1.0 - p) * alive + p * dead_val[q]
-            key = self.sense * v
-            if best is None or key > best:
-                best, best_a = key, (q, P)
-        return best_a
+            vals.append((1.0 - p) * alive + p * dead_val[q])
+        return np.asarray(vals, dtype=float)
+
+
+class ImportancePolicy(_BasePolicy):
+    """Measure the qubit whose loss would matter least, judged at the current state.
+
+    The importance of an untouched qubit q is
+
+        I_q = V(q alive) - V(q lost),
+
+    V being the probability that some live operator survives, with q's basis
+    left uncommitted in the alive branch. Ranking qubits by it and measuring the
+    *least* important first was within 0.0014-0.067 of the exact optimum on the
+    d=3 surface code, ahead of every cheap policy; measuring the *most*
+    important first lost 12-37 points. Exact importance costs about as much as
+    the lookahead, so this class offers cheaper estimates of it:
+
+      count  live operators that die if q is lost
+      mass   additive survival mass, sum over operators of (1-p)^{remaining},
+             alive minus lost -- first order in the overlaps
+      len    (1-p)^L, L the shortest remaining requirement, alive minus lost
+      disj   `union_disjoint`, alive minus lost
+      ie     `union_exact` over the m lightest, alive minus lost
+      mc     Monte-Carlo union over the `cap` lightest, `samples` draws shared
+             across every qubit of the decision
+
+    The basis matters as much as the qubit. Among the chosen qubit's bases it
+    takes the one maximising `union_disjoint` over the alive branch *with* the
+    commitment, whatever the proxy. Choosing it by retained survival mass
+    instead, which double-counts overlapping operators, cost 0.25 at d=3,
+    p=0.3 even with the exact importance ranking; `union_exact` over the 12 or
+    16 lightest cost 0.03. The disjoint family chose exactly as the full union
+    did on every d=3 loss rate tested. Every action is scored -- no shortlist
+    -- since all proxies are vectorised over the table. `order="max"` measures
+    the most important first, as a control.
+    """
+
+    def __init__(self, table, proxy="mass", order="min", trust_output=True,
+                 m=12, scan=256, samples=256, cap=128, rng=None):
+        super().__init__(table)
+        if table.n >= 63:
+            raise ValueError("int64 masks; need n < 63")
+        if proxy not in ("count", "mass", "len", "disj", "ie", "mc"):
+            raise ValueError("unknown proxy")
+        if order not in ("min", "max"):
+            raise ValueError("order must be 'min' or 'max'")
+        self.proxy, self.order = proxy, order
+        self.sense = -1 if order == "min" else +1
+        self.trust_output = trust_output
+        self.m, self.scan, self.samples, self.cap = m, scan, samples, cap
+        self.rng = np.random.default_rng(rng)
+        self.name = f"imp-{proxy}-{order}"
+        self._build()
+
+    def _build(self):
+        """Derived masks. Re-run whenever the table gains operators."""
+        t = self.table
+        bit = (1 << np.arange(t.n, dtype=np.int64))
+        req = t.supp & ~t.anti
+        if not self.trust_output:
+            req = t.supp.copy()
+        req = req.copy()
+        if t.target is not None:
+            req[:, t.target] = False
+        self.req0 = (req.astype(np.int64) * bit).sum(axis=1)
+        self.supp0 = (t.supp.astype(np.int64) * bit).sum(axis=1)
+        self._size = len(t)
+
+    def _union(self, r, p, L):
+        if r.size == 0:
+            return 0.0
+        if self.proxy == "disj":
+            return union_disjoint(r, p, self.scan)
+        if self.proxy == "ie":
+            return union_exact(r, p, self.m)
+        w = popcount(r)
+        if (w == 0).any():
+            return 1.0
+        if r.size > self.cap:
+            r = r[np.argpartition(w, self.cap)[:self.cap]]
+        return float(((r[:, None] & L[None, :]) == 0).any(axis=0).mean())
+
+    def importance(self, measured, dead_mask, live, p, qubits):
+        """Estimated I_q for each qubit in `qubits`, at state (measured, dead)."""
+        clear = np.int64(0)
+        for q in measured:
+            clear |= np.int64(1 << q)
+        for q in np.nonzero(dead_mask)[0]:
+            clear |= np.int64(1 << int(q))
+        r = (self.req0 & ~clear)[live]
+        s = self.supp0[live]
+        w = (1.0 - p) ** popcount(r)
+        L = (_pack_losses(self.rng, self.samples, self.table.n, p)
+             if self.proxy == "mc" else None)
+        out = []
+        for q in qubits:
+            b = np.int64(1 << q)
+            needs = (r & b) != 0
+            touches = (s & b) != 0
+            if self.proxy == "count":
+                out.append(float(touches.sum()))
+            elif self.proxy == "mass":
+                out.append(float(w[needs].sum() / (1.0 - p)
+                                  + w[touches & ~needs].sum()))
+            elif self.proxy == "len":
+                la = int(popcount(r & ~b).min()) if r.size else None
+                ld = popcount(r[~touches])
+                va = 0.0 if la is None else (1.0 - p) ** la
+                vd = (1.0 - p) ** int(ld.min()) if ld.size else 0.0
+                out.append(va - vd)
+            else:
+                out.append(self._union(r & ~b, p, L) - self._union(r[~touches], p, L))
+        return np.asarray(out, dtype=float)
+
+    def _basis_value(self, measured, dead_mask, live, p, q, P):
+        """`union_disjoint` over the alive branch after committing to P at q."""
+        t = self.table
+        clear = np.int64(1 << q)
+        for qq in measured:
+            clear |= np.int64(1 << qq)
+        for qq in np.nonzero(dead_mask)[0]:
+            clear |= np.int64(1 << int(qq))
+        keep = live & ~t.anti[:, q] & ((t.basis[:, q] == 0) | (t.basis[:, q] == P))
+        return union_disjoint((self.req0 & ~clear)[keep], p, self.scan)
+
+    def score(self, measured, dead_mask, live, p, cand=None):
+        """(cand, values): the importance of each action's qubit, to be
+        minimised (`order="min"`) or maximised. Bases of one qubit share it,
+        and a 1e-9 nudge orders them by `_basis_value`."""
+        if len(self.table) != self._size:
+            self._build()
+        if cand is None:
+            cand = sorted(self.actions(measured, dead_mask, live))
+        if not cand:
+            return cand, np.zeros(0)
+        qs = sorted({q for q, _ in cand})
+        imp = dict(zip(qs, self.importance(measured, dead_mask, live, p, qs)))
+        multi = {q for q in qs if sum(a[0] == q for a in cand) > 1}
+        vals = []
+        for (q, P) in cand:
+            nudge = 0.0
+            if q in multi:
+                nudge = 1.0 - self._basis_value(measured, dead_mask, live, p, q, P)
+            vals.append(imp[q] - self.sense * 1e-9 * nudge)
+        return cand, np.asarray(vals, dtype=float)
+
+    def choose(self, measured, dead_mask, live, p):
+        acts = self.actions(measured, dead_mask, live)
+        if not acts:
+            return None
+        cand = sorted(acts)
+        if len(cand) == 1:
+            return cand[0]
+        if len(self.table) != self._size:
+            self._build()
+        # rank qubits first; only the winner's bases need the costlier basis value
+        qs = sorted({q for q, _ in cand})
+        imp = self.sense * self.importance(measured, dead_mask, live, p, qs)
+        q = qs[int(np.argmax(imp))]
+        bases = [a for a in cand if a[0] == q]
+        if len(bases) == 1:
+            return bases[0]
+        v = [self._basis_value(measured, dead_mask, live, p, q, P) for _, P in bases]
+        return bases[int(np.argmax(v))]
 
 
 def residual_pool(tableau, g, seed_x, seed_z, measured, dead, n,
                   target_qubit=None, budget=0.05, swaps=4, rng=None,
-                  logical_qubit=0):
+                  logical_qubit=0, iters=None, method="cc", lb_p=2, lb_slack=2,
+                  cap=None, cap_rule="light", cap_p=0.2):
     """Harvest fresh g-SPF pairs on the code that is *left*, mid-sequence.
 
     The pool a policy starts with is built once, on the intact code, and it
@@ -1117,6 +1553,13 @@ def residual_pool(tableau, g, seed_x, seed_z, measured, dead, n,
     The seed is an operator already live in the table rather than a fresh ILP
     solve: it is feasible under exactly these constraints by construction, and
     it costs nothing, which matters when this runs inside every trial.
+
+    method: "cc" (Canteaut-Chabaud, `swaps` swaps per sample) or "lb"
+    (Lee-Brickell with p = `lb_p`, keeping pairs within `lb_slack` of the
+    lightest; `iters` then counts eliminations). "lb" deduplicates in reduced
+    coordinates and lifts once. With `cap`, at most that many pairs are
+    returned: the lightest (`cap_rule="light"`) or a greedy pick by marginal
+    survival at loss rate `cap_p` (`cap_rule="cov"`, as in `_coverage_pick`).
 
     Returns (xs, zs) in full coordinates, possibly empty.
     """
@@ -1145,15 +1588,89 @@ def residual_pool(tableau, g, seed_x, seed_z, measured, dead, n,
     if rows.shape[0] == 0:
         return np.zeros((0, 2 * n), np.uint8), np.zeros((0, 2 * n), np.uint8)
 
+    x0 = np.asarray(seed_x, np.uint8).ravel()[keep]
+    z0 = np.asarray(seed_z, np.uint8).ravel()[keep]
+    if method == "lb":
+        from isd import lee_brickell_loop
+        found = lee_brickell_loop(rows, x0, z0, g, target=target_reduced, p=lb_p,
+                                  slack=lb_slack, budget=budget, iters=iters,
+                                  rng=rng)["found"]
+        if not found:
+            return np.zeros((0, 2 * n), np.uint8), np.zeros((0, 2 * n), np.uint8)
+        S = np.array([v[0] for v in found.values()], dtype=np.int64)
+        X = np.array([v[1] for v in found.values()], dtype=np.uint8)
+        Z = np.array([v[2] for v in found.values()], dtype=np.uint8)
+        order = np.argsort(S, kind="stable")
+        X, Z, S = X[order], Z[order], S[order]
+        if cap is not None and len(X) > cap:
+            pick = _cap_pick(X, Z, S, cap, cap_rule, cap_p, target_reduced)
+            X, Z = X[pick], Z[pick]
+        xs = np.zeros((len(X), 2 * n), np.uint8)
+        zs = np.zeros((len(Z), 2 * n), np.uint8)
+        xs[:, keep], zs[:, keep] = X, Z           # lift: zeros on the lost qubits
+        return xs, zs
+    if method != "cc":
+        raise ValueError("method must be 'cc' or 'lb'")
+
     pool = Pool(n=n)
-    _cc_loop(rows, np.asarray(seed_x, np.uint8).ravel()[keep],
-             np.asarray(seed_z, np.uint8).ravel()[keep], g,
-             target=target_reduced, budget=budget, swaps=swaps, rng=rng,
-             pool=pool, indices=indices, n_full=n)
+    _cc_loop(rows, x0, z0, g,
+             target=target_reduced, budget=budget, iters=iters, swaps=swaps,
+             rng=rng, pool=pool, indices=indices, n_full=n)
     pool.sort()
     if len(pool) == 0:
         return np.zeros((0, 2 * n), np.uint8), np.zeros((0, 2 * n), np.uint8)
+    if cap is not None and len(pool) > cap:
+        return pool.xs[:cap], pool.zs[:cap]
     return pool.xs, pool.zs
+
+
+def _cap_pick(X, Z, S, cap, rule, p, target, scan=1024):
+    """Indices of at most `cap` pairs (rows sorted by support S, lightest first).
+
+    "light" keeps the lightest. "cov" picks greedily by marginal survival
+    gain, the factorised gain of `_coverage_pick`, on the joint supports
+    (target excluded), over the `scan` lightest candidates.
+    """
+    if rule == "light":
+        return np.arange(cap)
+    if rule != "cov":
+        raise ValueError("cap_rule must be 'light' or 'cov'")
+    m = X.shape[1] // 2
+    X, Z = X[:scan], Z[:scan]
+    supp = (X[:, :m] | X[:, m:] | Z[:, :m] | Z[:, m:]).astype(bool)
+    if target is not None:
+        supp[:, target] = False
+    packed = np.packbits(supp, axis=1)
+    w = supp.sum(axis=1)
+    q = 1.0 - p
+    gain = q ** w.astype(float)
+    picked = []
+    for _ in range(cap):
+        i = int(np.argmax(gain))
+        if gain[i] <= 0.0:
+            break
+        picked.append(i)
+        extra = np.bitwise_count(packed[i] & ~packed).sum(axis=1)
+        gain *= 1.0 - q ** extra.astype(float)
+        gain[i] = -1.0
+    return np.array(sorted(picked), dtype=int)
+
+
+def _refresh_table(table, tableau, g, measured, dead_mask, live, budget, swaps,
+                   rng, logical_qubit, iters=None):
+    """Re-run the search on the residual code, seeded from the lightest live
+    operator, and push what it finds into `table`. Returns (added, seconds).
+    `iters`, when given, replaces the time budget with an iteration count,
+    which makes the search reproducible."""
+    t = table
+    k = int(np.argmax(np.where(live, -t.weights, -np.inf)))
+    t0 = time.perf_counter()
+    xs, zs = residual_pool(tableau, g, t.xs[k], t.zs[k], measured,
+                           np.nonzero(dead_mask)[0].tolist(), t.n,
+                           target_qubit=t.target, budget=budget, swaps=swaps,
+                           rng=rng, logical_qubit=logical_qubit, iters=iters)
+    dt = time.perf_counter() - t0
+    return t.extend(xs, zs), dt
 
 
 class RefreshPolicy(CountPolicy):
@@ -1239,16 +1756,11 @@ class RefreshPolicy(CountPolicy):
         n_live = int(live.sum())
         floor = max(self.min_live, self.min_frac * self.start_size)
         if n_live and n_live < floor and self.refreshes < self.max_refresh:
-            k = int(np.argmax(np.where(live, -t.weights, -np.inf)))
-            t0 = time.perf_counter()
-            xs, zs = residual_pool(self.tableau, self.g, t.xs[k], t.zs[k],
-                                   measured, np.nonzero(dead_mask)[0].tolist(),
-                                   t.n, target_qubit=t.target,
-                                   budget=self.budget, swaps=self.swaps,
-                                   rng=self.rng, logical_qubit=self.logical_qubit)
-            self.refresh_time += time.perf_counter() - t0
+            added, dt = _refresh_table(t, self.tableau, self.g, measured,
+                                       dead_mask, live, self.budget, self.swaps,
+                                       self.rng, self.logical_qubit)
+            self.refresh_time += dt
             self.refreshes += 1
-            added = t.extend(xs, zs)
             self.added += added
             if added:
                 self._build()
@@ -1258,6 +1770,349 @@ class RefreshPolicy(CountPolicy):
         elif len(t) != self._size:
             self._build()
         return super().choose(measured, dead_mask, live, p)
+
+
+class EscalatePolicy(_BasePolicy):
+    """Cheap policy first; ask a more expensive one only when the call is close.
+
+    `tiers` is a list of policies ordered cheapest first, all built on the same
+    table and the same `trust_output`. The first ranks its own shortlist. An
+    action is a *contender* if its score is within `margin` of the best,
+    relative to the best's magnitude:
+
+        sense * (v_best - v) <= margin * |v_best|.
+
+    If there is only one contender the cheap answer stands. Otherwise the next
+    tier scores the contenders alone (at most `max_contenders`, in the cheap
+    ranking's order), re-ranks them, and the test repeats against the tier
+    after that. Ties keep the earlier ranking, so a tier that cannot tell the
+    contenders apart defers to the one below it. Once a decision escalates, at
+    least `min_contenders` actions go up: exact ties between symmetric actions
+    are common and would otherwise fill the contender list by themselves.
+
+    Escalation can only refine the cheap ranking's top few. A cheap tier that is
+    confidently wrong is not corrected -- on the exhaustive d=3 table
+    `mass-max` ranks the lookahead's best action fifth, 19% below its own top,
+    so `mass-max` followed by lookahead scores exactly what `mass-max` does.
+
+    Two observations motivate this. The tree and union scores differ between
+    actions by ~1e-3 on many decisions and by a lot on the rest, so most
+    decisions are not close and do not need the expensive score. And the
+    expensive policies are only ever asked to compare a few actions the cheap
+    one could not separate, which is far cheaper than scoring their whole
+    shortlist.
+
+    `margin` may be a scalar or one value per escalation (len(tiers) - 1).
+    Score scales differ between policies -- a length, a probability, a sum of
+    weights -- which is why the gap is relative. With `margin=0` only exact ties
+    escalate.
+
+    Passing `tableau` turns on re-solving: when the live operators fall below
+    `min_live` or `min_frac` of the starting table, the search re-runs on the
+    residual code (`residual_pool`), at most `max_refresh` times per sequence,
+    and every tier is rebuilt on the extended table. Each trial then needs its
+    own `table.copy()`, as for `RefreshPolicy`.
+    """
+
+    def __init__(self, table, tiers, margin=0.02, max_contenders=4,
+                 min_contenders=2, tableau=None, g=3, budget=0.05, min_live=40, min_frac=0.25,
+                 max_refresh=4, swaps=4, rng=None, logical_qubit=0, name=None):
+        super().__init__(table)
+        if len(tiers) < 2:
+            raise ValueError("need at least two tiers")
+        for pol in tiers:
+            if pol.table is not table:
+                raise ValueError("every tier must share the policy's table")
+            if not hasattr(pol, "score"):
+                raise ValueError(f"{pol.name} does not expose score()")
+        self.tiers = list(tiers)
+        m = np.broadcast_to(np.asarray(margin, dtype=float), (len(tiers) - 1,))
+        self.margins = [float(x) for x in m]
+        self.max_contenders = max_contenders
+        self.min_contenders = min(min_contenders, max_contenders)
+        self.tableau = tableau
+        self.g = g
+        self.budget = budget
+        self.min_live = min_live
+        self.min_frac = min_frac
+        self.max_refresh = max_refresh
+        self.swaps = swaps
+        self.rng = np.random.default_rng(rng)
+        self.logical_qubit = logical_qubit
+        self.start_size = len(table)
+        self.name = name or "esc[" + ">".join(t.name for t in tiers) + "]"
+
+        # cost and behaviour counters, over the policy's lifetime
+        self.decisions = 0
+        self.escalations = [0] * (len(tiers) - 1)
+        self.overrides = [0] * (len(tiers) - 1)   # escalation changed the action
+        self.tier_time = [0.0] * len(tiers)
+        self.refreshes = self.added = 0
+        self.refresh_time = 0.0
+
+    def reset(self):
+        """Start a new sequence: the refresh budget is per sequence."""
+        self.refreshes = 0
+        for pol in self.tiers:
+            pol.reset()
+
+    def stats(self):
+        d = max(self.decisions, 1)
+        return {"decisions": self.decisions,
+                "escalation_rate": [e / d for e in self.escalations],
+                "override_rate": [o / d for o in self.overrides],
+                "tier_time": list(self.tier_time),
+                "refresh_time": self.refresh_time, "added": self.added}
+
+    def choose(self, measured, dead_mask, live, p):
+        t = self.table
+        if self.tableau is not None and self.refreshes < self.max_refresh:
+            n_live = int(live.sum())
+            if n_live and n_live < max(self.min_live,
+                                       self.min_frac * self.start_size):
+                added, dt = _refresh_table(t, self.tableau, self.g, measured,
+                                           dead_mask, live, self.budget,
+                                           self.swaps, self.rng,
+                                           self.logical_qubit)
+                self.refresh_time += dt
+                self.refreshes += 1
+                self.added += added
+                if added:
+                    for pol in self.tiers:
+                        if hasattr(pol, "_build"):
+                            pol._build()
+                    live = t.compatible(measured, dead_mask)
+                    if not live.any():
+                        return None
+
+        acts = self.actions(measured, dead_mask, live)
+        if not acts:
+            return None
+        self.decisions += 1
+        if len(acts) == 1:
+            return next(iter(acts))
+
+        t0 = time.perf_counter()
+        cand, vals = self.tiers[0].score(measured, dead_mask, live, p)
+        self.tier_time[0] += time.perf_counter() - t0
+        if len(cand) == 0:
+            return None
+        key = self.tiers[0].sense * vals
+        order = np.argsort(-key, kind="stable")
+        ranked, key = [cand[i] for i in order], key[order]
+
+        for i, pol in enumerate(self.tiers[1:]):
+            tol = self.margins[i] * abs(key[0])
+            close = int(np.sum(key[0] - key <= tol))
+            if close <= 1:
+                break
+            close = min(max(close, self.min_contenders), self.max_contenders,
+                        len(ranked))
+            self.escalations[i] += 1
+            before = ranked[0]
+            contenders = ranked[:close]
+            t0 = time.perf_counter()
+            _, v = pol.score(measured, dead_mask, live, p, cand=contenders)
+            self.tier_time[i + 1] += time.perf_counter() - t0
+            k = pol.sense * v
+            order = np.argsort(-k, kind="stable")
+            ranked, key = [contenders[j] for j in order], k[order]
+            self.overrides[i] += ranked[0] != before
+        return ranked[0]
+
+
+class PoolQualityPolicy(_BasePolicy):
+    """One-step rollout scoring each outcome by the quality of the pool it leaves.
+
+    For an action (q, P) the two outcomes are q alive -- every operator carrying
+    a different Pauli at q is gone -- and q lost, which removes every operator
+    touching q. The action scores
+
+        (1-p) * Q(pool if alive) + p * Q(pool if lost),
+
+    with Q judged on the requirement sets of the operators that survive:
+
+      cov    `union_coverage`: the shortest operators, each counted for what it
+             adds beyond the shorter ones, so length and variety both count
+      short  (1-p)^L, L the shortest remaining requirement -- length only
+      disj   `union_disjoint` -- variety by strict disjointness
+
+    When the pool runs thin it is replenished by searching the residual code
+    (`residual_pool`), given `tableau`:
+
+      - at the current state, when the live operators fall below `min_live` or
+        `min_frac` of the starting table, at most `max_refresh` times per
+        sequence, as `RefreshPolicy` does;
+      - before scoring, for outcome branches that would leave fewer than
+        `branch_min_live` operators but at least one to seed from, at most
+        `max_branch_isd` per decision, lightest-seed first, `branch_budget`
+        seconds each. Whatever a branch search finds satisfies the current
+        constraints too, so it goes into the shared table, and every action is
+        then scored on the same enlarged table.
+
+    Searches extend the table in place, so each trial needs its own
+    `table.copy()`.
+    """
+
+    sense = +1
+
+    def __init__(self, table, quality="cov", m=16, scan=128, top_actions=None,
+                 trust_output=True, tableau=None, g=3, min_live=40,
+                 min_frac=0.25, max_refresh=4, branch_min_live=10,
+                 branch_budget=0.02, max_branch_isd=4, budget=0.05, swaps=4,
+                 rng=None, logical_qubit=0, symmetry=None):
+        super().__init__(table)
+        if table.n >= 63:
+            raise ValueError("int64 masks; need n < 63")
+        if quality not in ("cov", "short", "disj"):
+            raise ValueError("quality must be 'cov', 'short' or 'disj'")
+        self.quality, self.m, self.scan = quality, m, scan
+        self.top_actions = top_actions
+        self.trust_output = trust_output
+        self.tableau, self.g = tableau, g
+        self.min_live, self.min_frac, self.max_refresh = min_live, min_frac, max_refresh
+        self.branch_min_live = branch_min_live
+        self.branch_budget, self.max_branch_isd = branch_budget, max_branch_isd
+        self.budget, self.swaps = budget, swaps
+        self.rng = np.random.default_rng(rng)
+        self.logical_qubit = logical_qubit
+        self.symmetry = symmetry
+        self.start_size = len(table)
+        self.refreshes = 0
+        self.searches = self.added = 0
+        self.search_time = 0.0
+        self.name = f"pool-{quality}" + ("+isd" if tableau is not None else "")
+        self._build()
+
+    def _build(self):
+        """Derived masks. Re-run whenever the table gains operators."""
+        t = self.table
+        bit = (1 << np.arange(t.n, dtype=np.int64))
+        req = t.supp & ~t.anti
+        if not self.trust_output:
+            req = t.supp.copy()
+        req = req.copy()
+        if t.target is not None:
+            req[:, t.target] = False
+        self.req0 = (req.astype(np.int64) * bit).sum(axis=1)
+        self._size = len(t)
+
+    def reset(self):
+        """Start a new sequence: the refresh budget is per sequence."""
+        self.refreshes = 0
+
+    def _quality(self, r, p):
+        if r.size == 0:
+            return 0.0
+        if self.quality == "short":
+            return float((1.0 - p) ** int(popcount(r).min()))
+        if self.quality == "disj":
+            return union_disjoint(r, p, self.scan)
+        return union_coverage(r, p, self.m, self.scan)
+
+    def _branches(self, live, q, P):
+        t = self.table
+        keep = ~t.anti[:, q] & ((t.basis[:, q] == 0) | (t.basis[:, q] == P))
+        return live & keep, live & ~t.supp[:, q]
+
+    def _search(self, measured, dead, live):
+        """Residual-code search seeded from the lightest live operator; returns
+        how many operators it added to the table."""
+        added, dt = _refresh_table(self.table, self.tableau, self.g, measured,
+                                   np.asarray(dead), live, self.branch_budget,
+                                   self.swaps, self.rng, self.logical_qubit)
+        self.searches += 1
+        self.search_time += dt
+        self.added += added
+        return added
+
+    def _replenish_branches(self, measured, dead_mask, live, cand):
+        """Search the thinnest outcome branches before anything is scored."""
+        t = self.table
+        thin = []
+        for (q, P) in cand:
+            la, ld = self._branches(live, q, P)
+            for kind, lv in (("alive", la), ("dead", ld)):
+                c = int(lv.sum())
+                if 0 < c < self.branch_min_live:
+                    thin.append((c, q, P, kind))
+        thin.sort()
+        seen, done = set(), 0
+        for c, q, P, kind in thin:
+            if done >= self.max_branch_isd:
+                break
+            key = (q, P if kind == "alive" else None)
+            if key in seen:
+                continue
+            seen.add(key)
+            la, ld = self._branches(live, q, P)
+            if kind == "alive":
+                m2 = dict(measured)
+                m2[q] = P
+                d2, lv = dead_mask, la
+            else:
+                m2, lv = measured, ld
+                d2 = dead_mask.copy()
+                d2[q] = True
+            done += 1
+            if self._search(m2, d2, lv):
+                self._build()
+                live = t.compatible(measured, dead_mask)
+        return live
+
+    def score(self, measured, dead_mask, live, p, cand=None):
+        """(cand, values): the one-step pool-quality score of each action."""
+        if len(self.table) != self._size:
+            self._build()
+        if cand is None:
+            acts = self.candidate_actions(measured, dead_mask, live)
+            cand = _shortlist(self.table, acts, self.top_actions)
+        if self.tableau is not None and self.max_branch_isd > 0:
+            live = self._replenish_branches(measured, dead_mask, live, cand)
+        clear = np.int64(0)
+        for q in measured:
+            clear |= np.int64(1 << q)
+        for q in np.nonzero(dead_mask)[0]:
+            clear |= np.int64(1 << int(q))
+        req = self.req0 & ~clear
+        dead_val = {}
+        vals = []
+        for (q, P) in cand:
+            la, ld = self._branches(live, q, P)
+            r = req & ~np.int64(1 << q)
+            va = self._quality(r[la], p)
+            if q not in dead_val:
+                dead_val[q] = self._quality(r[ld], p)
+            vals.append((1.0 - p) * va + p * dead_val[q])
+        return cand, np.asarray(vals, dtype=float)
+
+    def choose(self, measured, dead_mask, live, p):
+        t = self.table
+        if len(t) != self._size:
+            self._build()
+        if self.tableau is not None and self.refreshes < self.max_refresh:
+            n_live = int(live.sum())
+            if n_live and n_live < max(self.min_live,
+                                       self.min_frac * self.start_size):
+                self.refreshes += 1
+                added, dt = _refresh_table(t, self.tableau, self.g, measured,
+                                           dead_mask, live, self.budget,
+                                           self.swaps, self.rng,
+                                           self.logical_qubit)
+                self.searches += 1
+                self.search_time += dt
+                self.added += added
+                if added:
+                    self._build()
+                    live = t.compatible(measured, dead_mask)
+        acts = self.candidate_actions(measured, dead_mask, live)
+        if not acts:
+            return None
+        cand = _shortlist(t, acts, self.top_actions)
+        if len(cand) == 1:
+            return cand[0]
+        cand, vals = self.score(measured, dead_mask, live, p, cand=cand)
+        return cand[int(np.argmax(vals))]
 
 
 class ExactPolicy(_BasePolicy):
@@ -1291,6 +2146,14 @@ def run_trial(table, policy, loss_vector, p, max_steps=None, trust_output=True,
     `loss_vector` is the ground truth, drawn once per trial so that every policy
     sees the same losses (common random numbers). A qubit's entry is revealed
     only when the policy attempts to measure it.
+
+    Under `trust_output=False` a finishable operator is not necessarily worth
+    stopping at: its anticommutation qubits are never tested, and measuring on
+    towards an operator with fewer of them can be better. A policy with a
+    `stop(measured, dead_mask, live, p)` method is asked whether to stop each
+    time something is finishable, and the run is scored on what is finishable
+    when it stops (or runs out of actions). Without the method it stops at the
+    first finishable operator, as before.
     """
     n = table.n
     rng = np.random.default_rng(rng)
@@ -1318,12 +2181,13 @@ def run_trial(table, policy, loss_vector, p, max_steps=None, trust_output=True,
             meas_mask[q] = True
         rem = (table.remaining(meas_mask) & ~meas_mask)[live]
         done = ~rem.any(axis=1)
-        if done.any():
+
+        def finish(reason):
             ok = True
             if not trust_output:
                 # the anticommutation set is never measured, so never tested:
                 # whether the run really succeeded depends on ground truth the
-                # policy could not have seen. Take the best finishable operator.
+                # policy could not have seen. Any finishable operator will do.
                 idx = np.nonzero(live)[0][np.nonzero(done)[0]]
                 ok = False
                 for k in sorted(idx, key=lambda k: int(table.anti[k].sum())):
@@ -1333,15 +2197,27 @@ def run_trial(table, policy, loss_vector, p, max_steps=None, trust_output=True,
                     if not (need & loss).any():
                         ok = True
                         break
-            return {"success": bool(ok), "steps": steps, "reason": "complete",
+            return {"success": bool(ok), "steps": steps, "reason": reason,
                     "measured": measured, "dead": np.nonzero(dead_mask)[0].tolist()}
 
+        if done.any():
+            stop = getattr(policy, "stop", None)
+            if trust_output or stop is None or stop(measured, dead_mask, live, p):
+                return finish("complete")
+            # deciding may have searched the residual code and grown the
+            # table, which would leave `live` a mask over the old table
+            live = table.compatible(measured, dead_mask)
+
         if steps >= max_steps:
+            if done.any():
+                return finish("complete")
             return {"success": False, "steps": steps, "reason": "max steps",
                     "measured": measured, "dead": np.nonzero(dead_mask)[0].tolist()}
 
         a = policy.choose(measured, dead_mask, live, p)
         if a is None:
+            if done.any():
+                return finish("complete")
             return {"success": False, "steps": steps, "reason": "no action",
                     "measured": measured, "dead": np.nonzero(dead_mask)[0].tolist()}
         q, P = a
