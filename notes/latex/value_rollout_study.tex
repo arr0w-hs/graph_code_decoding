@@ -1,0 +1,412 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\newcommand{\rep}[1]{../../results_value_rollout/report/#1}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Value functions for $k$-step rollouts under unheralded loss}
+\author{Comparison study --- \code{value\_rollout.py}, \code{value\_rollout\_study.py}}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Summary}
+
+We compared one-step ($k=1$) and two-step ($k=2$) rollout policies for choosing
+the next measurement under unheralded loss, varying only the \emph{value
+function} that scores the pool of logical operators left after a measurement:
+the shortest available operator, the number of operators with bounded mutual
+overlap, interpolations between the two, and an overlap-discounted survival
+estimate (\code{cov}). Small codes use the complete table of logical pairs and
+are scored \emph{exactly} against the optimal strategy; large graphs use pools
+that are replenished by information-set decoding (ISD) during the sequence and
+are compared with the heralded reference. All runs use the strict convention
+(untested anticommutation qubits must survive) and $g=3$.
+
+\begin{itemize}
+  \item \textbf{\code{cov} is the best value function} on small and large codes
+        alike: $0.012$--$0.013$ below the exact optimum on average over 18
+        small-code cells, and the best fixed-$g$ policy on the large graphs
+        ($0.728$ mean success, against $0.932$ heralded).
+  \item \textbf{Length alone is the worst choice.} The shortest-operator value
+        loses $0.064$ to \code{cov} at $k=1$ and $0.026$ at $k=2$ on the large
+        graphs (paired SE $0.007$). Interpolations recover most of the gap; no
+        single weight is best across codes.
+  \item \textbf{$k=2$ only helps a weak value function}: $+0.038$ for the
+        shortest-operator value, nothing measurable for \code{cov}
+        ($+0.002\pm0.006$).
+  \item \textbf{All rollouts are far ahead of the baselines}: \code{k2-cov}
+        beats the Monte-Carlo lookahead by $0.066$ and the current min-support
+        protocol by $0.174$.
+  \item \textbf{Deciding when to stop matters} under the strict convention:
+        without it, success drops by $0.10$--$0.12$ on small codes.
+  \item \textbf{Expanding $g$} (start at $g=1$, raise when needed) matches
+        fixed $g=3$ in success ($+0.010\pm0.007$ for \code{k2-cov}); with the
+        improved raise rule of Section~\ref{sec:probe} it ends on
+        anticommutation sets of size $\approx1$, so the encoded qubit lands on
+        a single physical qubit at no cost in success.
+\end{itemize}
+
+\section{Setting}
+
+A sequence measures one qubit at a time. An attempt reveals whether the qubit
+was lost; otherwise the qubit is measured in a chosen Pauli basis, which rules
+out every operator carrying a different Pauli there. A run succeeds if it
+reaches a logical pair $(x,z)$ whose measurable support has been measured and
+whose anticommutation set --- never measured, it carries the encoded qubit ---
+has survived. Under the strict convention (\code{trust\_output=False}) those
+untested qubits count: a finished operator with $a$ untested qubits succeeds
+with probability $(1-p)^a$. The anticommutation set must be odd, of size at most
+$g$, and contain the target qubit when one is fixed.
+
+For an operator still in play, its \emph{requirement set} $R$ is the set of
+qubits that must still turn out alive: its unmeasured support plus, under the
+strict convention, its untested anticommutation qubits. With independent loss
+at rate $p$ and $q=1-p$, the operator survives with probability $q^{|R|}$.
+
+\section{Value functions}
+
+A value function maps the requirement sets $R_1,R_2,\dots$ of the operators
+still in play to a number in $[0,1]$, read as an estimate of the probability
+that the sequence can still finish. All of them return $1$ if an operator is
+already finished with nothing untested.
+
+\begin{description}[leftmargin=1.2em]
+  \item[\code{short}] $V_{\rm short}=q^{L}$ with $L=\min_i|R_i|$: the survival
+        of the single shortest operator. Ignores every backup route.
+  \item[\code{div}$(\tau)$] ``the number of logicals with distinct overlaps''.
+        Starting from the shortest, build a family greedily, accepting an
+        operator only if it overlaps every operator already accepted on at most
+        a fraction $\tau$ of its own requirement set ($\tau=0$: pairwise
+        disjoint). Then
+        \[ V_{\rm div}=1-\prod_{j\in\text{family}}\bigl(1-q^{|R_j|}\bigr), \]
+        so every sufficiently different route adds survival probability. Runs
+        use $\tau=0$ and $\tau=0.5$; ties are broken by the set itself, not by
+        table order.
+  \item[\code{lin}$(\lambda)$] $\lambda V_{\rm short}+(1-\lambda)V_{\rm div}(0.5)$,
+        $\lambda\in\{0.25,0.5,0.75\}$; $\lambda=1$ is \code{short},
+        $\lambda=0$ is \code{div0.5}.
+  \item[\code{geo}$(0.5)$] $V_{\rm short}^{1/2}\,V_{\rm div}(0.5)^{1/2}$, one
+        alternative shape of interpolation.
+  \item[\code{cov}] an overlap-discounted survival estimate. Take the 128
+        lightest requirement sets, give each the gain $q^{|R|}$, and repeat up
+        to 16 times: record the largest gain, then multiply every other
+        candidate's gain by $1-q^{|F\setminus R|}$, $F$ being the set just
+        picked. The value is the sum of recorded gains (at most $1$). Each gain
+        estimates $\Pr[R\text{ alive, no earlier pick alive}]$ with the earlier
+        picks treated as failing independently given $R$, so the sum estimates
+        the union. A duplicate or superset of a picked set gains nothing, a
+        disjoint one keeps its full weight: length and variety are traded off
+        operator by operator rather than by a fixed weight.
+\end{description}
+
+\section{Policies}
+
+\paragraph{$k=1$.} Each candidate action $(q,P)$ --- measure qubit $q$ in basis
+$P$ --- is scored as
+\[ (1-p)\,V(\text{pool if }q\text{ alive}) + p\,V(\text{pool if }q\text{ lost}), \]
+and the best is taken. ``Alive'' removes the operators carrying a different
+Pauli at $q$; ``lost'' removes those touching $q$.
+
+\paragraph{$k=2$.} The same, one level deeper. In each branch the second
+measurement is chosen by a fixed cheap rule --- the lowest qubit of the operator
+with the shortest remaining requirement --- and both of its outcomes are scored.
+Branching only over outcomes keeps the cost at about two evaluations per branch
+instead of one per action.
+
+\paragraph{Stopping.} Under the strict convention a finishable operator is not
+necessarily worth stopping at: measuring on towards an operator with fewer
+untested qubits can be better. When something is finishable the policy compares
+the value of what is finished with the best action's score, and measures on if
+the action is better. The exact optimum does the same.
+
+\paragraph{Replenishment (large graphs).} A pool built once on the intact code
+decays as losses and basis choices remove operators. The policies search the
+\emph{residual} code --- lost qubits removed, measurements imposed --- with ISD:
+at the current state when fewer than $\max(40, 0.25\times\text{start size})$
+operators remain (300 information sets, at most 6 times per run); before
+scoring, in up to three outcome branches that would leave fewer than 10
+operators (100 information sets each); and once as a rescue when nothing is
+left. Searches run for fixed iteration counts, so runs are reproducible. All
+policies, baselines included, get the same current-state replenishment and
+rescue.
+
+\paragraph{Baselines.} \code{min-support} follows the shortest operator (the
+current protocol); \code{lookahead} is the earlier one-step Monte-Carlo union
+policy. Both stop at the first finishable operator.
+
+\paragraph{Expanding $g$.} \code{gexp} policies start from a pool built at
+$g=1$ and raise $g$ by one, up to $3$, when the value of the current state falls
+below $0.5$ or the pool runs dry; later searches run at the raised $g$. Smaller
+anticommutation sets leave fewer qubits untested and put the encoded qubit on
+fewer physical qubits. Run with the two best value functions from the small
+codes, \code{cov} and \code{div0.5}, selected before any large-graph result was
+available.
+
+\section{Test design}
+
+\begin{tabular}{@{}l p{0.72\textwidth}@{}}
+\toprule
+small codes & crazy$(2,3)$, crazy$(2,4)$, crazy$(3,3)$, square$(3,3)$,
+              hexagonal$(3,3)$, surface $d=3$; $n=7$--$10$; target: the output
+              node (last qubit)\\
+table       & every logical pair of the code (up to $45\,440$)\\
+evaluation  & exact: every loss pattern enumerated and weighted; compared with
+              the exact optimum (backward induction over the full MDP)\\
+\midrule
+large graphs & crazy$(4,6)$, square$(5,5)$, triangular$(5,5)$, hexagonal$(5,5)$,
+              surface $d=5$ ($n=25$--$26$), surface $d=7$ ($n=49$); no fixed target\\
+table       & ISD pool, $20\,000$ information sets, the $1500$ lightest pairs,
+              replenished during the run\\
+evaluation  & 200 loss draws per cell, shared by every policy (paired
+              comparison); reference: the heralded success probability, solved
+              per draw with an ILP, no fixed target\\
+\midrule
+both        & $p\in\{0.1,0.2,0.3\}$; strict convention; $g=3$\\
+\bottomrule
+\end{tabular}
+
+\medskip
+The exact optimum scores a finished state by the probability that \emph{some}
+finished operator's untested qubits survive, which is what the simulation
+checks. The heralded figure is an upper bound under both conventions: it is the
+penalty-free information relaxation, in which the player is told the loss
+pattern and may stop at a finished operator or keep measuring (methods notes,
+Section~``An attainable upper bound''); on the exhaustive tables there ($n\le9$) it is within
+$0.007$ of the exact optimum under the strict convention.
+
+\section{Results: small codes (exact)}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{\rep{small_gap.pdf}}
+  \caption{Success probability lost against the exact optimum, averaged over the
+  18 small-code cells; the thin line reaches the worst cell.}
+  \label{fig:smallgap}
+\end{figure}
+
+\begin{itemize}
+  \item \code{cov} is closest to the optimum ($0.012$ at $k=1$, $0.013$ at
+        $k=2$, worst cell $0.037$). \code{div0.5}, \code{geo0.5} and the
+        interpolations follow within $0.005$--$0.010$.
+  \item \code{short} is clearly worst at $k=1$ ($0.085$, worst cell $0.21$); a
+        second step reduces that to $0.029$.
+  \item Disjoint diversity (\code{div0}) is weaker than bounded overlap
+        (\code{div0.5}): on these codes nearly every pair of operators shares a
+        qubit, so a disjoint family is small.
+  \item Without the stopping decision success drops by $0.12$--$0.14$
+        (Table~\ref{tab:smallbase}); the two baselines, which stop at the first
+        finishable operator, are $0.17$--$0.19$ below the optimum.
+  \item On crazy$(3,3)$ every policy is within $0.003$ of the optimum: with
+        $45\,440$ operators the choice barely matters.
+\end{itemize}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{\rep{small_interp.pdf}}
+  \caption{Success minus the exact optimum along the interpolation from
+  diversity ($\lambda=0$, \code{div0.5}) to the shortest operator ($\lambda=1$).}
+\end{figure}
+
+\section{Results: large graphs}
+
+\begin{table}[h]
+  \centering\small
+  \resizebox{\textwidth}{!}{\input{\rep{large_summary.tex}}}
+  \caption{Mean success over $p\in\{0.1,0.2,0.3\}$, 200 draws per cell. Bold:
+  best per column. ms/dec: wall time per decision \emph{as run}, before the
+  speed-ups of Section~\ref{sec:cost}.}
+  \label{tab:large}
+\end{table}
+
+\begin{table}[h]
+  \centering\small
+  \input{\rep{large_paired.tex}}
+  \caption{Paired difference to \code{k2-cov} over all $3600$ trials (18 cells
+  $\times$ 200 draws), with its standard error.}
+  \label{tab:paired}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Value functions.} \code{cov} is best at both depths. Against it,
+        \code{short} loses $0.064$ ($k=1$) and $0.026$ ($k=2$); \code{div0.5}
+        loses $0.017$--$0.018$; the interpolations at $k=2$ lose only
+        $0.005$--$0.006$, within two standard errors.
+  \item \textbf{Interpolation.} The best $\lambda$ changes from code to code
+        (Figure~\ref{fig:largeinterp}), which is what \code{cov} avoids by
+        weighing each operator by its own contribution.
+  \item \textbf{Depth.} $k=2$ helps \code{short} ($+0.038$) and not \code{cov}
+        or \code{div0.5}.
+  \item \textbf{Disjoint diversity equals length.} \code{div0} and \code{short}
+        coincide trial for trial: without a fixed target every requirement set
+        shares a qubit with the shortest one, so the disjoint family is that
+        operator alone.
+  \item \textbf{Baselines.} \code{k2-cov} beats \code{lookahead} by $0.066$ and
+        \code{min-support} by $0.174$; on the lattices the margin over
+        \code{min-support} reaches $0.20$.
+  \item \textbf{crazy$(4,6)$} does not discriminate: every rollout scores
+        $0.782$; only \code{min-support} is lower.
+  \item \textbf{Gap to the heralded reference} is about $0.20$ on average and
+        grows with $p$ (Figure~\ref{fig:largeher}). Part of it is unavoidable ---
+        on the exhaustive $d=3$ table an optimal policy also falls short of the
+        heralded figure --- so it is not a measure of how much a better policy
+        could gain.
+\end{itemize}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{\rep{large_vs_heralded.pdf}}
+  \caption{Success minus the heralded reference, per loss rate.}
+  \label{fig:largeher}
+\end{figure}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{\rep{large_interp.pdf}}
+  \caption{Success minus the heralded reference along the interpolation.}
+  \label{fig:largeinterp}
+\end{figure}
+
+\section{Expanding $g$}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{\rep{gexp.pdf}}
+  \caption{Expanding $g$ (from $g=1$) against a fixed $g=3$ pool.}
+  \label{fig:gexp}
+\end{figure}
+
+With the threshold rule, expanding $g$ is level with fixed $g=3$. Paired
+against its fixed-$g$ counterpart over all 3600 trials, the difference is
+$+0.010\pm0.007$ for \code{k2-cov}, $+0.004\pm0.006$ for \code{k1-cov}, and
+$-0.000\pm0.007$ and $+0.001\pm0.006$ for \code{div0.5} at $k=2$ and $k=1$
+(Figure~\ref{fig:gexp}). The rule raised $g$ early: at $p\ge0.2$ the first raise
+came at the first decision in most runs, and over all cells about $42\%$ of
+\code{cov} runs ended at $g=3$ (Table~\ref{tab:gexpstats}).
+
+\begin{table}[h]
+  \centering\small
+  \input{\rep{gexp_stats.tex}}
+  \caption{Where $g$ ended, over all large-graph trials, threshold rule.}
+  \label{tab:gexpstats}
+\end{table}
+
+\subsection{An improved raise rule}\label{sec:probe}
+
+The threshold fires as soon as the state's value is low, whether or not larger
+anticommutation sets would help. The \emph{probe} rule tests that directly: run
+two short ISD searches (60 information sets) on the current state, one at the
+current $g$ and one at $g+1$; score the live pool plus each search's operators
+with the policy's own value function; raise $g$ only if the $g+1$ pool is better
+by more than $0.01$. Searching at the current $g$ as well keeps the comparison
+fair, since any extra search finds more operators; those operators are kept as
+replenishment, the $g+1$ ones only if $g$ is raised. A check happens at the first
+decision, when the state's value has fallen by more than $10\%$ since the last
+check, or when the pool runs thin; at most six per run.
+
+\begin{table}[h]
+  \centering\small
+  \begin{tabular}{llrrrcr}
+  \toprule
+  code & $p$ & fixed $g=3$ & threshold & probe & runs ending at $g=1/2/3$ & first raise\\
+  \midrule
+  square$(5,5)$    & 0.1 & 0.88 & 0.95 & 0.95 & 95 / 5 / 0   & 3\\
+                   & 0.2 & 0.70 & 0.71 & 0.72 & 77 / 16 / 7  & 3\\
+                   & 0.3 & 0.51 & 0.58 & 0.58 & 53 / 16 / 31 & 3\\
+  hexagonal$(5,5)$ & 0.1 & 0.87 & 0.84 & 0.84 & 100 / 0 / 0  & --\\
+                   & 0.2 & 0.74 & 0.80 & 0.81 & 91 / 0 / 9   & 9\\
+                   & 0.3 & 0.50 & 0.53 & 0.49 & 76 / 0 / 24  & 13\\
+  surface $d=5$    & 0.1 & 0.92 & 0.89 & 0.89 & 99 / 0 / 1   & 14\\
+                   & 0.2 & 0.77 & 0.74 & 0.73 & 92 / 0 / 8   & 18\\
+                   & 0.3 & 0.59 & 0.54 & 0.56 & 78 / 0 / 22  & 18\\
+  \bottomrule
+  \end{tabular}
+  \caption{\code{k2-cov}, first 100 draws of each cell, identical across the
+  three columns. ``First raise'': median decision at which $g$ was first raised.}
+  \label{tab:probe}
+\end{table}
+
+Over the 900 paired trials the probe rule matches the threshold rule
+($-0.001\pm0.006$) and fixed $g=3$ ($+0.010\pm0.015$), but it escalates only
+when it pays: $76$--$100\%$ of runs stay at $g=1$, and raises come after 3--18
+decisions rather than at the first. The operator a successful run finishes on
+has an anticommutation set of size $1.00$--$1.03$ on average: the encoded qubit
+ends on a single physical qubit at no measurable cost in success. (The
+finishing set size was not recorded for the fixed-$g$ and threshold runs, so the
+comparison with them on this point is inferred.)
+
+\section{Cost}\label{sec:cost}
+
+The ms/dec column of Table~\ref{tab:large} is dominated by the ISD searches:
+profiled on square$(5,5)$ they take $94\%$ of the time per decision at both
+depths, which is why $k=2$ costs only slightly more than $k=1$. A $k=2$ decision
+makes about $1.7\times$ as many value evaluations ($32$ against $19$), but those
+take about $5$\,ms in total. Two changes made after these runs cut the search
+cost without changing any result: caching each code's logical basis (one
+residual search: $182\to43$\,ms) and running the searches in GAP through the
+QDistRnd fork (\code{backend="gap"}; per decision on surface $d=5$ and
+square$(5,5)$: $33\to19$ and $34\to20$\,ms, same success). On surface $d=7$ the
+table grows by $\sim1400$ operators per run and evaluating the value function
+then dominates.
+
+\section{Caveats}
+
+\begin{itemize}
+  \item One pool and one set of loss draws per large graph; per-cell standard
+        errors are about $0.03$, so per-code orderings among the top value
+        functions are often within noise. The pooled paired differences of
+        Table~\ref{tab:paired} are the reliable comparisons.
+  \item Strict convention only, $g=3$, $p\le0.3$; parameters (pool size,
+        replenishment thresholds, $m=16$ and 128 candidates in \code{cov}, the
+        probe settings) were not tuned.
+  \item \code{cov} still takes its 128 candidates by weight with ties in table
+        order, unlike the other value functions; the effect of this is unmeasured.
+  \item The second step of $k=2$ is chosen by a fixed rule, not by the value
+        function; a full $k=2$ tree is affordable and untested.
+\end{itemize}
+
+\section*{Reproducing}
+
+\begin{verbatim}
+python value_rollout_study.py prep     # pools (fixed iterations) + heralded ILP
+python value_rollout_study.py small    # exact runs on full tables
+python value_rollout_study.py large    # replenished pools, 200 shared draws
+python value_rollout_study.py gexp cov div0.5
+python value_rollout_report.py         # figures and table fragments
+\end{verbatim}
+Per-job results are in \code{results\_value\_rollout/small/} and
+\code{results\_value\_rollout/large/}, the probe-rule runs in
+\code{results\_value\_rollout/probe/}.
+
+\appendix
+\section{Full small-code tables}
+
+\begin{table}[h]
+  \centering\small
+  \resizebox{\textwidth}{!}{\input{\rep{small_k1.tex}}}
+  \caption{Exact success, $k=1$. Bold: best in the row.}
+\end{table}
+
+\begin{table}[h]
+  \centering\small
+  \resizebox{\textwidth}{!}{\input{\rep{small_k2.tex}}}
+  \caption{Exact success, $k=2$. Bold: best in the row.}
+\end{table}
+
+\begin{table}[h]
+  \centering\small
+  \resizebox{\textwidth}{!}{\input{\rep{small_baselines.tex}}}
+  \caption{Exact success: references, the effect of the stopping decision, and
+  the baselines.}
+  \label{tab:smallbase}
+\end{table}
+
+\end{document}

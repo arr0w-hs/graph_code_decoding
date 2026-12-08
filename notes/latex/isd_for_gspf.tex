@@ -1,0 +1,838 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=blue!55!black,
+            urlcolor=blue!55!black]{hyperref}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{problem}[definition]{Problem}
+\newtheorem{example}[definition]{Example}
+\theoremstyle{plain}
+\newtheorem{proposition}[definition]{Proposition}
+\newtheorem{lemma}[definition]{Lemma}
+\newtheorem{theorem}[definition]{Theorem}
+\newtheorem{corollary}[definition]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}[definition]{Remark}
+
+\newcommand{\F}{\mathbb{F}_2}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\wt}{\operatorname{wt}}
+\newcommand{\wtq}{\operatorname{wt}_{\mathrm Q}}
+\newcommand{\anti}{\mathcal{A}}
+\newcommand{\rowsp}{\operatorname{rowsp}}
+\newcommand{\sy}[2]{\langle #1, #2\rangle}
+\newcommand{\sq}[2]{\langle #1, #2\rangle_q}
+\newcommand{\T}{^{\mathsf T}}
+
+\title{\bf From information-set decoding to $g$-SPF\\[2pt]
+\large How the $g$-SPF problem is a (constrained) syndrome-decoding problem}
+\author{Notes accompanying \texttt{graph\_code\_decoding}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+These notes derive, step by step, why the $g$-SPF problem of
+\texttt{gspf\_methods.tex} can be solved by information-set decoding (ISD).
+Section~\ref{sec:isd} states the classical decoding problem and Prange's
+algorithm, including the Gaussian elimination it relies on.
+Section~\ref{sec:spf} restates $g$-SPF. Section~\ref{sec:translate} translates
+one into the other: a route is a vector in a coset of a linear code, so the
+linear part of $g$-SPF \emph{is} syndrome decoding with a parity-check matrix
+built from the normaliser. The loss and measurement conditions need no
+special treatment during the search: preprocessing builds them into a reduced
+generator matrix and seed, so every candidate satisfies them by construction.
+The non-linear anticommutation condition is not
+encoded at all; it survives because Prange's success event depends only on the
+support of the optimum. A separate step explains how the anticommutation
+requirement is met: its global part (odd $|\anti|$) holds automatically, and
+its local part is enforced by filtering, repair and polishing.
+Section~\ref{sec:example} works through a 3-qubit
+example and Section~\ref{sec:remarks} lists what does and does not carry over.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{The classical problem: syndrome decoding and ISD}\label{sec:isd}
+%======================================================================
+
+\subsection{Linear codes, generator and parity-check matrices}
+
+A binary linear $[N,K]$ code is a $K$-dimensional subspace $C\subseteq\F^N$. It
+can be given in two equivalent ways:
+\begin{itemize}[leftmargin=1.5em]
+  \item a \emph{generator matrix} $G\in\F^{K\times N}$ of full rank with
+        $C=\rowsp(G)=\{aG : a\in\F^K\}$;
+  \item a \emph{parity-check matrix} $H\in\F^{(N-K)\times N}$ of full rank with
+        $C=\ker H=\{e : He\T=0\}$.
+\end{itemize}
+The two are related by $HG\T=0$: the rows of $H$ span the (ordinary, Euclidean)
+dual $C^\perp=\{u : u\cdot c=0\ \forall c\in C\}$. Elements $c\in C$ are called
+\emph{codewords}.
+
+\paragraph{Conventions.} Vectors are row vectors and $^{\mathsf T}$ denotes
+transposition; all arithmetic is modulo $2$. For $e\in\F^N$, $e[j]$ is its
+$j$-th coordinate, $\supp(e)=\{j:e[j]=1\}$ its support and $\wt(e)=|\supp(e)|$
+its Hamming weight. For a set of coordinates $J\subseteq\{1,\dots,N\}$, $e_J$ is
+the restriction of $e$ to $J$, $M_J$ is the submatrix formed by the columns $J$
+of a matrix $M$, and $\overline J$ is the complement of $J$. $\varepsilon_i$ is
+the $i$-th unit vector. $[\,\cdot\,]$ is the Iverson bracket ($1$ if the
+statement holds, $0$ otherwise).
+
+\subsection{The decoding problem in two equivalent forms}
+
+\begin{problem}[Syndrome decoding]\label{prob:sd}
+Given $H\in\F^{(N-K)\times N}$, a syndrome $s\in\F^{N-K}$ and a weight $w$, find
+$e\in\F^N$ with $He\T=s$ and $\wt(e)\le w$. (The optimisation version asks for the
+minimum weight.)
+\end{problem}
+
+\begin{problem}[Minimum-weight coset representative]\label{prob:coset}
+Given $G\in\F^{K\times N}$ and a vector $e_0\in\F^N$, find the element of minimum
+weight in the coset $e_0+C=\{e_0+aG : a\in\F^K\}$.
+\end{problem}
+
+\begin{proposition}\label{prop:sdcoset}
+Problems~\ref{prob:sd} and~\ref{prob:coset} are the same problem: if $He_0\T=s$,
+then $\{e : He\T=s\}=e_0+C$.
+\end{proposition}
+\begin{proof}
+$He\T=s=He_0\T$ if and only if $H(e-e_0)\T=0$, i.e.\ $e-e_0\in\ker H=C$.
+\end{proof}
+
+So ``decode the syndrome $s$'' and ``find the lightest vector in a given coset''
+are two descriptions of the same set. We will use the parity-check form to
+\emph{state} the problem and the generator form to \emph{compute}, because in
+our application $G$ is the matrix we already have.
+
+\subsection{Prange's algorithm}
+
+The key idea is to guess where the solution is \emph{zero}. Once enough zero
+positions are fixed, the solution is determined by linear algebra.
+
+\begin{lemma}[Uniqueness on an information set]\label{lem:unique}
+Let $J\subseteq\{1,\dots,N\}$ with $|J|=K$ be such that the $K\times K$ submatrix
+$G_J$ (columns $J$ of $G$) is invertible. Such a $J$ is called an
+\emph{information set}. Then every coset $e_0+C$ contains exactly one vector that
+is zero on $J$, namely
+\[
+  e_J^\star \;=\; e_0 + aG,\qquad a=(e_0)_J\,G_J^{-1}.
+\]
+\end{lemma}
+\begin{proof}
+\emph{Existence:} $(e_0+aG)_J=(e_0)_J+aG_J=(e_0)_J+(e_0)_J=0$.
+\emph{Uniqueness:} two such vectors differ by some codeword $bG$, $b\in\F^K$,
+with $(bG)_J=bG_J=0$; invertibility of $G_J$ forces $b=0$.
+\end{proof}
+
+\paragraph{Prange's algorithm (generator form).} Repeat:
+\begin{enumerate}[leftmargin=2em]
+  \item choose a random information set $J$;
+  \item compute $e_J^\star$ (Lemma~\ref{lem:unique});
+  \item if $\wt(e_J^\star)\le w$, output it; otherwise keep the lightest seen and
+        repeat.
+\end{enumerate}
+
+\begin{theorem}[Success event]\label{thm:prange-success}
+Let $e^\ast$ be any minimum-weight element of $e_0+C$. If $J\cap\supp(e^\ast)=\varnothing$,
+then $e_J^\star=e^\ast$.
+\end{theorem}
+\begin{proof}
+$e^\ast$ lies in the coset and is zero on $J$, so by uniqueness it is $e_J^\star$.
+\end{proof}
+
+If $J$ were a uniformly random $K$-subset, the success probability per iteration
+would be
+\begin{equation}\label{eq:pw}
+  \rho_w \;=\; \frac{\binom{N-w}{K}}{\binom{N}{K}},\qquad w=\wt(e^\ast),
+\end{equation}
+the probability that $K$ random positions avoid the $w$ support positions. The
+expected number of iterations is $1/\rho_w$. In practice $J$ is not chosen
+uniformly: it is produced by Gaussian elimination on a random column order (see
+below), which is close enough to uniform that \eqref{eq:pw} is the standard
+estimate.
+
+\begin{remark}[Parity-check form, and why the guessed set has size $N-K$]
+In the parity-check picture one guesses the complement $R=\overline{J}$, a set of
+$N-K$ positions that should \emph{contain} the support, and solves the square
+system $H_R\,e_R\T=s$, $e_{\overline R}=0$. Here $H_R$ is the
+$(N-K)\times(N-K)$ submatrix of the columns $R$ of $H$. Choosing $|R|=N-K$ is exactly what
+makes this system square. With fewer columns it is over-determined and usually
+has no solution. With more columns it is under-determined and has a whole affine
+space of solutions, so the problem is not reduced at all. $H_R$ is invertible if
+and only if $G_{\overline R}$ is. (A non-zero $v$ with $H_Rv\T=0$, extended by
+zeros, is a codeword vanishing on $\overline R$, which exists exactly when
+$G_{\overline R}$ is singular.) So both forms pick the same sets and produce the
+same vector.
+\end{remark}
+
+\subsection{The Gaussian elimination}\label{sec:gauss}
+
+One does not choose $J$ first and then invert $G_J$. Instead one chooses a random
+\emph{column order}, a permutation $\pi$ of $\{1,\dots,N\}$, and lets elimination
+find the information set.
+
+\paragraph{Row reduction (\texttt{rref\_gf2}).} Visit the columns of $G$ in the
+order $\pi(1),\pi(2),\dots$. For each column $j$:
+\begin{enumerate}[leftmargin=2em]
+  \item look for a row that has not yet been used as a pivot and has a $1$ in
+        column $j$; if none exists, skip the column (it is linearly dependent on
+        the columns already pivoted);
+  \item swap that row into the next pivot position $i$ and record $j_i=j$ as
+        the $i$-th pivot column;
+  \item XOR the pivot row into \emph{every} other row (above and below) that has
+        a $1$ in column $j$.
+\end{enumerate}
+Stop after $\operatorname{rank}G$ pivots. The output is a matrix $\tilde G$ with
+the same row space as $G$ in which each pivot column is a unit vector. The set
+$J$ of pivot columns is an information set: it is the \emph{first} information
+set in the order $\pi$ (the greedy basis of the column matroid).
+
+\paragraph{Reducing the seed (\texttt{reduce\_vector}).} For each pivot $(i,j_i)$:
+if the current vector has a $1$ at $j_i$, XOR row $i$ of $\tilde G$ into it.
+Because column $j_i$ of $\tilde G$ is the unit vector $\varepsilon_i\T$, adding row
+$i$ clears position $j_i$ without touching any other pivot position. So one pass
+suffices, and the result is zero on all of $J$. It is in the coset because only
+codewords were added. By Lemma~\ref{lem:unique} it equals $e_J^\star$.
+
+\begin{example}[{A $[5,2]$ code}]\label{ex:classical}
+Let
+\[
+  G=\begin{pmatrix}1&0&1&1&0\\0&1&0&1&1\end{pmatrix},\qquad
+  H=\begin{pmatrix}1&0&1&0&0\\1&1&0&1&0\\0&1&0&0&1\end{pmatrix},
+  \qquad e_0=(1,1,1,0,0),
+\]
+with rows $g_1=10110$ and $g_2=01011$ of $G$ ($H$ is a parity-check matrix:
+$HG\T=0$).
+The syndrome is $s=He_0\T=(0,0,1)$. The coset $e_0+C$ has four elements:
+\[
+  11100\ (\wt 3),\quad 01010\ (\wt 2),\quad 10111\ (\wt 4),\quad 00001\ (\wt 1),
+\]
+so $e^\ast=00001$.
+\begin{itemize}[leftmargin=1.5em]
+  \item Order $\pi=(1,2,3,4,5)$: $G$ is already reduced with $J=\{1,2\}$. The seed
+        has $1$s at positions $1$ and $2$, so we add both rows:
+        $e_0+g_1+g_2=00001=e^\ast$. Success, as Theorem~\ref{thm:prange-success}
+        predicts, because $J$ avoids position $5$.
+  \item Order $\pi=(1,5,\dots)$: the pivots are $J=\{1,5\}$. Row $g_2$ pivots on
+        column $5$. The seed is $1$ at position $1$ and $0$ at position $5$, so
+        we add $g_1$ only: $01010$, of weight $2$. This fails because
+        $5\in\supp(e^\ast)$ was put in the zero set.
+\end{itemize}
+\end{example}
+
+\subsection{Refinements}
+
+\emph{Lee--Brickell} allows a small number $p$ (typically $1$ or $2$) of
+non-zero positions inside $J$. After the reduction, add every sum of $p$ rows of
+$\tilde G$ to $e_J^\star$. Each row puts exactly one
+$1$ back on $J$. This finds $e^\ast$ when $|J\cap\supp e^\ast|=p$, at the cost of
+$\binom{K}{p}$ extra vector additions per elimination. \emph{Stern/Dumer}
+split $J$ and use collision search. All of them keep the same elimination
+step.
+
+%======================================================================
+\section{The \texorpdfstring{$g$}{g}-SPF problem}\label{sec:spf}
+%======================================================================
+
+We mostly follow the notation of \texttt{gspf\_methods.tex}, with two
+changes to avoid clashes: measurements are written $\mu_j$ (not $m_j$), because
+$m$ denotes the number of surviving qubits below, and the matrix of logical
+operators is written $\Lambda$, because $L$ denotes the set of lost qubits.
+Classical code parameters are $[N,K]$ (Section~\ref{sec:isd}); quantum code
+parameters are $n$ physical and $k$ logical qubits.
+
+\paragraph{Symplectic representation.} A Pauli on $n$ qubits (mod phases) is a
+row vector $v=(v_X\mid v_Z)\in\F^{2n}$, where $v_X[q]=1$ iff it acts as $X$ or
+$Y$ on qubit $q$, and $v_Z[q]=1$ iff it acts as $Z$ or $Y$. The corresponding
+two columns of $\F^{2n}$ are labelled $X[q]$ and $Z[q]$; we say that qubit $q$
+\emph{owns} them. We write $v|_q$
+for its single-qubit factor on $q$, viewed as a vector of $\F^{2n}$ that is
+zero outside qubit $q$, and $v|_A$ for its restriction to a set of qubits $A$.
+For a matrix $M$ with $2n$ columns, $M_A$ is the submatrix of the $2|A|$
+columns (both halves) of the qubits in $A$. The support of $v$ is
+$\supp(v)=\{q: v_X[q]\vee v_Z[q]\}$. Two Paulis commute or anticommute
+according to
+\[
+  \sy{a}{b}=a\,\Omega\,b\T,\qquad \Omega=\begin{pmatrix}0&I_n\\I_n&0\end{pmatrix},
+  \qquad
+  \sq{a}{b}=a_X[q]b_Z[q]+a_Z[q]b_X[q],\quad \sy{a}{b}=\sum_q\sq{a}{b},
+\]
+where $I_n$ is the $n\times n$ identity matrix and $\sq{a}{b}$ is the
+contribution of qubit $q$ to the symplectic product.
+
+\paragraph{Code.} A tableau $T\in\F^{r\times 2n}$ ($r=n-k$ independent rows
+$T_1,\dots,T_r$, with $T\Omega T\T=0$) generates the stabiliser group
+$S=\rowsp T$. Its symplectic complement
+$S^{\perp}=\{v:\sy{v}{c}=0\ \forall c\in S\}$ is the normaliser. Fix
+logical representatives $\bar X_1,\bar Z_1,\dots,\bar X_k,\bar Z_k$ in canonical
+form ($\sy{\bar X_i}{\bar Z_j}=\delta_{ij}$, the Kronecker delta, and
+$\sy{\bar X_i}{\bar X_j}=\sy{\bar Z_i}{\bar Z_j}=0$), collected
+as the rows of $\Lambda\in\F^{2k\times 2n}$. Then
+$\rowsp\begin{psmallmatrix}T\\\Lambda\end{psmallmatrix}=S^\perp$.
+Let the protected logical be the first one, with $x_0=\bar X_1$, $z_0=\bar Z_1$.
+
+\paragraph{Joint support and anticommutation set.} For a pair $(x,z)$,
+\[
+  \supp(x,z)=\{q: x_X[q]\vee x_Z[q]\vee z_X[q]\vee z_Z[q]\},\qquad
+  \anti(x,z)=\{q:\sq{x}{z}=1\}.
+\]
+
+\begin{problem}[$g$-SPF]\label{prob:gspf}
+Given $T$, the set $L$ of lost qubits, past single-qubit measurements
+$\mu_1,\dots,\mu_t\in\F^{2n}$, a budget $g\ge1$ and a target qubit $o$, find
+$(x,z)\in\F^{2n}\times\F^{2n}$ minimising
+$|\supp(x,z)|$ subject to
+\begin{enumerate}[label=(C\arabic*),leftmargin=3.2em]
+  \item\label{C1} $x\in x_0+S$ and $z\in z_0+S$ (the pair represents the protected
+        logical qubit);
+  \item\label{C2} $\supp(x,z)\cap L=\varnothing$;
+  \item\label{C3} $\sy{x}{\mu_j}=\sy{z}{\mu_j}=0$ for all $j$;
+  \item\label{C4} $|\anti(x,z)|\le g$, $|\anti(x,z)|$ odd, and $o\in\anti(x,z)$.
+\end{enumerate}
+\end{problem}
+
+A pair satisfying \ref{C1}--\ref{C4} is a \emph{route}. The parity part of
+\ref{C4} is automatic: $\sy{x}{z}=\sy{x_0}{z_0}=1$ for every pair in \ref{C1}
+(stabilisers commute with everything in $S^\perp$), and
+$\sy{x}{z}=\sum_q\sq{x}{z}=|\anti(x,z)|\bmod 2$.
+
+%======================================================================
+\section{Translating \texorpdfstring{$g$}{g}-SPF into ISD}\label{sec:translate}
+%======================================================================
+
+The translation has six steps. Steps 1--3 show that \ref{C1} is a
+syndrome-decoding problem. Step 4 shows that \ref{C2} and \ref{C3} are
+discharged by preprocessing: they change the code and the seed, after which
+every candidate satisfies them automatically. Step 5 shows that Prange's
+algorithm still finds the optimum under the remaining, non-linear condition
+\ref{C4}. Step 6 explains how \ref{C4} is actually fulfilled: which parts hold
+automatically, and how the code enforces the rest.
+
+\subsection*{Step 1: routes are vectors in a coset}
+
+By \ref{C1}, the candidate $X$-operators are exactly the coset
+\[
+  x_0+S=\{x_0+aT : a\in\F^r\},
+\]
+and likewise for $z$. This is Problem~\ref{prob:coset} with $N=2n$,
+$K=r$, $G=T$ and seed $e_0=x_0$. The only difference from the classical setting
+is the weight function (Step 3).
+
+\subsection*{Step 2: the parity-check matrix and the syndrome}
+
+\begin{proposition}\label{prop:H}
+Let
+\[
+  H \;=\; \begin{pmatrix}T\\\Lambda\end{pmatrix}\Omega\;\in\;\F^{(n+k)\times 2n},
+\]
+i.e.\ the generators of the normaliser with their $X$ and $Z$ halves swapped.
+Then $\ker H=S$. Consequently
+\[
+  \{e:He\T=s_x\}=x_0+S,\qquad s_x=Hx_0\T,
+\]
+and the same holds for $z$ with $s_z=Hz_0\T$.
+\end{proposition}
+\begin{proof}
+Let $h_i$ be the $i$-th row of $\begin{psmallmatrix}T\\\Lambda\end{psmallmatrix}$. The
+$i$-th entry of $He\T$ is $h_i\,\Omega\,e\T=\sy{h_i}{e}$.
+So $He\T=0$ if and only if $e$ commutes with all of $S^\perp$, i.e.\
+$e\in(S^\perp)^\perp=S$. The symplectic form is non-degenerate, so double
+complements return the original space. The second statement is
+Proposition~\ref{prop:sdcoset}. Dimensions check: $H$ has $r+2k=n+k=2n-r$ rows,
+the right number for a parity check of an $r$-dimensional code in $\F^{2n}$.
+\end{proof}
+
+\paragraph{Meaning of the syndrome.} The syndrome of $e$ is the list of its
+commutation signs with every stabiliser generator and every logical. For the
+canonical seeds:
+\[
+\begin{aligned}
+  s_x&=Hx_0\T=(\underbrace{0,\dots,0}_{r}\mid \text{unit vector at the $\bar Z_1$ row}),\\
+  s_z&=Hz_0\T=(\underbrace{0,\dots,0}_{r}\mid \text{unit vector at the $\bar X_1$ row}).
+\end{aligned}
+\]
+So ``$He\T=s_x$'' says ``$e$ commutes with the stabilisers and acts on the logical
+qubits exactly as $\bar X_1$''. Choosing a light $X$-representative is therefore
+decoding the syndrome $s_x$.
+
+\subsection*{Step 3: the pair as one decoding problem with qubit blocks}
+
+Stack the two operators into $e=(x\mid z)\in\F^{4n}$, and write
+$\operatorname{diag}(T,T)=\begin{psmallmatrix}T&0\\0&T\end{psmallmatrix}$.
+Then \ref{C1} reads
+\[
+  \begin{pmatrix}H&0\\0&H\end{pmatrix}e\T=\begin{pmatrix}s_x\\s_z\end{pmatrix}
+  \quad\Longleftrightarrow\quad
+  e\in(x_0\mid z_0)+\rowsp\begin{pmatrix}T&0\\0&T\end{pmatrix}.
+\]
+The cost $|\supp(x,z)|$ is a \emph{block weight}. Group the $4n$ coordinates
+into $n$ blocks of four, $(x_X[q],x_Z[q],z_X[q],z_Z[q])$, one per qubit, and
+count the non-zero blocks:
+\[
+  \wtq(e)=\bigl|\{q: \text{block } q \text{ of } e\neq 0\}\bigr|=|\supp(x,z)|,
+\]
+the \emph{qubit weight}. So the linear part of $g$-SPF is syndrome decoding for the code
+$\operatorname{diag}(T,T)$ in the block metric $\wtq$.
+
+Two consequences shape the implementation:
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{One elimination serves both operators.} Row-reducing
+        $\operatorname{diag}(T,T)$ never mixes the two blocks. Its pivot set is
+        $J\sqcup J$, where $J$ is the pivot set of $T$ under the same column
+        order, and reducing $(x_0\mid z_0)$ equals reducing $x_0$ and $z_0$
+        separately against $\tilde T$, the row-reduced form of $T$. This is why \texttt{isd.py} calls
+        \texttt{rref\_gf2} once on $T$ and \texttt{reduce\_vector} twice.
+  \item \emph{The column order is per qubit.} Since the metric counts qubits,
+        the random order permutes qubits and keeps the two columns $X[q]$ and
+        $Z[q]$ of each qubit adjacent
+        (\texttt{order[0::2]=perm; order[1::2]=perm+n}). A qubit is
+        \emph{cleared} by the reduction when both of its columns are pivots.
+\end{itemize}
+
+\subsection*{Step 4: preprocessing discharges \ref{C2} and \ref{C3}}
+
+Both history conditions are linear and homogeneous in $x$ (and in $z$). So they
+cut the coset $x_0+S$ down to a smaller affine space that is again a coset of a
+linear code. Preprocessing computes that coset once, before any sampling: a
+reduced generator matrix $T'$ and a new seed $x_0'$ (likewise $z_0'$). After
+this, \ref{C2} and \ref{C3} are not constraints of the search any more. They are
+properties of the search space.
+
+\paragraph{4a. Losses, \ref{C2}.} Let $L$ be the set of lost qubits.
+\begin{enumerate}[leftmargin=2em]
+  \item \emph{Shorten the code.} Keep only the stabilisers that vanish on
+        $L$,
+        \[
+          S_L=\{c\in S:\ c|_{L}=0\}=\{bT:\ b\in\F^r,\ b\,T_{L}=0\},
+        \]
+        where $T_L$ are the $2|L|$ columns of the lost qubits; the admissible
+        $b$ form the left null space of $T_L$. Then delete those
+        columns. The result lives on the $m=n-|L|$ surviving qubits
+        (\texttt{remove\_lost\_qubits\_from\_tableau}).
+  \item \emph{Clean the seed.} Find $a\in\F^r$ with $(x_0+aT)|_{L}=0$, i.e.\
+        solve $a\,T_{L}=x_0|_{L}$, and set $x_0\leftarrow
+        x_0+aT$ (\texttt{find\_clean\_logical}). The same is done for $z_0$
+        independently.
+        If the system is inconsistent, no representative avoids the lost qubits
+        and the problem is infeasible (``no clean logical'';
+        \texttt{gspf\_methods.tex}, Prop.~2.3).
+\end{enumerate}
+Every vector in $x_0+S_L$ then vanishes on $L$, so \ref{C2} holds
+for every candidate.
+
+\paragraph{4b. Measurements, \ref{C3}.} On the shortened code:
+\begin{enumerate}[leftmargin=2em]
+  \item \emph{Restrict the stabilisers.} Let $T$ now denote the shortened
+        tableau from 4a, with rows $T_1,\dots,T_{r_L}$, $r_L=\dim S_L$. Keep only
+        the combinations of rows that commute with every measurement,
+        \[
+          S'=\{bT:\ b\in\F^{r_L},\ b\,\Gamma=0\},\qquad
+          \Gamma\in\F^{r_L\times t},\quad \Gamma_{ij}=\sy{T_i}{\mu_j},
+        \]
+        where $\Gamma$ is the matrix of commutation signs between generators
+        and measurements (with lost columns removed from the $\mu_j$). The
+        admissible $b$ form the left null space of $\Gamma$
+        (\texttt{commuting\_generators}). Individual
+        rows need not commute; combinations of anticommuting rows can.
+  \item \emph{Find a commuting seed.} Find any $x_0'\in x_0+S_L$ with
+        $\sy{x_0'}{\mu_j}=0$ for all $j$. This is a linear system in the
+        coefficients. \texttt{isd.py} obtains the seed from the ILP solver run
+        as a pure feasibility problem; that also enforces \ref{C4}, which is
+        more than needed but harmless. If no seed exists, the problem is
+        infeasible.
+\end{enumerate}
+Every vector in $x_0'+S'$ commutes with every measurement, because $x_0'$ does
+and every element of $S'$ does. So \ref{C3} holds for every candidate.
+
+\paragraph{Result.} Let $T'$ be a generator matrix of $S'$, on the $m$
+surviving qubits. Then
+\[
+  \{(x,z)\ \text{satisfying \ref{C1}--\ref{C3}}\}
+  \;=\;
+  E\;=\;(x_0'\mid z_0')+\rowsp\operatorname{diag}(T',T').
+\]
+The search moves only by adding rows of $T'$, so it cannot leave $E$. Nothing in
+the search ever has to check \ref{C2} or \ref{C3}. The code relies on exactly
+this: \texttt{isd\_search} receives \texttt{rows} $=T'$ and the cleaned seeds,
+and tests only \ref{C4}.
+
+\paragraph{The same step in parity-check form.} Equivalently, extend $H$ by
+homogeneous rows: the unit vectors $\varepsilon_{X,q},\varepsilon_{Z,q}$ (a single
+$1$ in column $X[q]$, resp.\ $Z[q]$) for each
+lost qubit $q\in L$, and $\mu_j\Omega$ for each measurement, with syndrome bits
+$0$. Call the result $H'$. Then
+$\ker H'=S'$ and $\{e:H'e\T=s'_x\}=x_0'+S'$, where $s'_x=(s_x,0,\dots,0)$. The
+syndrome is unchanged on the old rows, and inconsistency of $H'e\T=s'_x$ is
+the infeasible case. Preprocessing is just solving this system once in
+generator form. \texttt{isd.py} never forms $H'$.
+
+\subsection*{Step 5: the anticommutation condition}
+
+Condition \ref{C4} is not linear. $\sq{x}{z}=x_X[q]z_Z[q]+x_Z[q]z_X[q]$ is a
+quadratic form in $e$, so it cannot be built into $T'$ or $H'$ the way
+\ref{C2} and \ref{C3} were. After preprocessing, the full problem is
+\[
+  \min\ \wtq(e)\quad\text{s.t.}\quad e\in E,\ \ |\anti(e)|\le g,\ \ o\in\anti(e),
+\]
+where $\anti(e)=\anti(x,z)$ for $e=(x\mid z)$
+which is syndrome decoding with a non-linear side condition. It does not have to
+be encoded, because the success argument of Prange's algorithm never uses the
+objective or the constraints. It uses only the support of the optimum.
+
+Let $\tilde T'$ be the row-reduced $T'$ with pivot columns $J$ ($|J|=\operatorname{rank}T'$),
+and let $Q(J)$ be the set of qubits owning at least one pivot column.
+
+\begin{theorem}[Prange for $g$-SPF]\label{thm:main}
+Let $(x^\ast,z^\ast)$ be an optimal route (satisfying \ref{C1}--\ref{C4}) with
+support $W^\ast=\supp(x^\ast,z^\ast)$. If $Q(J)\cap W^\ast=\varnothing$, then
+reducing $x_0'$ and $z_0'$ against $\tilde T'$ returns exactly $(x^\ast,z^\ast)$.
+\end{theorem}
+\begin{proof}
+$x^\ast\in x_0'+S'$ vanishes on every column of every qubit outside $W^\ast$, so
+in particular on $J$. By Lemma~\ref{lem:unique} (with $G=T'$), $x^\ast$ is the
+unique coset element zero on $J$, which is what \texttt{reduce\_vector} computes.
+The same holds for $z^\ast$ with the same $J$ (Step 3).
+\end{proof}
+
+\ref{C2} and \ref{C3} need no check here: they hold for every candidate by
+Step 4. The theorem says the reduction outputs \emph{the optimal route itself}, with
+\ref{C4} satisfied, whenever the pivots avoid its support. The algorithm is
+therefore:
+\begin{enumerate}[leftmargin=2em]
+  \item draw a random order of the qubits other than $o$ and append $o$ last;
+        interleave $X$/$Z$ columns;
+  \item row-reduce $T'$ in that order (pivots $J$);
+  \item reduce both seeds; compute $\anti(x,z)$ and $|\supp(x,z)|$;
+  \item if \ref{C4} holds, keep the pair if it is the best so far. Otherwise
+        discard it, or \emph{repair} it (\texttt{repair\_pair}).
+\end{enumerate}
+Infeasible outputs are harmless: the optimum is produced whenever the success
+event of Theorem~\ref{thm:main} occurs, regardless of what the other iterations
+return.
+
+\paragraph{Why the target goes last.} $o\in\anti\subseteq W^\ast$ for every
+route, so a pivot on $o$ makes the success event impossible. Putting $o$ last
+means it receives a pivot only if the other qubits cannot supply full rank.
+
+\paragraph{Success probability.} Elimination picks the greedy
+(first-in-order) basis. Hence $Q(J)\cap W^\ast=\varnothing$ holds \emph{if and only
+if} the columns of the qubits preceding the first $W^\ast$-qubit in the order
+already have rank $\operatorname{rank}T'$. If $\ell$ qubits outside $W^\ast$ generically suffice
+($\ell\approx\lceil \operatorname{rank}T'/2\rceil$ when most qubits pivot on both
+columns), the analogue of \eqref{eq:pw} is
+\[
+  \rho\;\approx\;\frac{\binom{m-w}{\ell}}{\binom{m-1}{\ell}},\qquad w=|W^\ast|,
+\]
+the probability that the first $\ell$ of the $m-1$ surviving non-target qubits avoid the
+$w-1$ non-target qubits of $W^\ast$. This is the hypergeometric Prange estimate
+at qubit granularity. It is approximate only because the number of qubits needed
+for full rank depends on which qubits come first.
+
+\subsection*{Step 6: how the anticommutation requirement is fulfilled}
+
+Condition \ref{C4} has a global part and a local part, and they are handled in
+completely different ways.
+
+\paragraph{6a. What \ref{C4} asks.} On a qubit $q$ the restrictions $x|_q$ and
+$z|_q$ either commute ($q\notin\anti$) or anticommute ($q\in\anti$). By
+\texttt{gspf\_methods.tex}, Lemma~1.4, a qubit outside $\anti$ has a
+single-qubit basis compatible with both operators, so it can be measured out
+without disturbing the logical qubit. A qubit in $\anti$ has no such basis: the
+encoded information still lives there. \ref{C4} therefore asks that
+\begin{enumerate}[label=(\roman*),leftmargin=2em]
+  \item $|\anti|$ is odd (the pair is a conjugate pair),
+  \item $|\anti|\le g$ (at most $g$ qubits still hold the information),
+  \item $o\in\anti$ (one of them is the target).
+\end{enumerate}
+
+\paragraph{6b. The global part holds automatically.}
+\begin{proposition}\label{prop:parity}
+Every $(x,z)\in E$ satisfies $\sy{x}{z}=1$, hence $|\anti(x,z)|$ is odd.
+\end{proposition}
+\begin{proof}
+Write $x=x_0'+c_x$, $z=z_0'+c_z$ with stabilisers $c_x,c_z\in S'\subseteq S$. Then
+\[
+  \sy{x}{z}=\sy{x_0'}{z_0'}+\sy{x_0'}{c_z}+\sy{c_x}{z_0'}+\sy{c_x}{c_z}
+           =1+0+0+0 .
+\]
+The first term is $1$ because the seeds differ from the symplectic pair
+$(\bar X_1,\bar Z_1)$ only by stabilisers (Step 4). The other terms vanish
+because stabilisers commute with all logicals and with each other. Finally,
+$\sy{x}{z}=\sum_q\sq{x}{z}=|\anti|\bmod 2$.
+\end{proof}
+Two consequences follow:
+\begin{itemize}[leftmargin=1.5em]
+  \item $x$ and $z$ can be reduced \emph{independently}: each against its own
+        coset, with independent coefficients, as in Step 3. They can never
+        stop being a conjugate pair, so the two operators never ``conflict''
+        globally.
+  \item Condition (i) cannot fail for any candidate the search produces. The
+        parity term in the violation \eqref{eq:nu} below is only a safeguard.
+\end{itemize}
+
+\paragraph{6c. The local part is not linear.} The \emph{location} of the
+anticommuting qubits is not fixed by anything in Steps 1--4. Both syndromes
+are constant on $E$, but $\anti$ changes with the representatives. In the
+3-qubit example (Section~\ref{sec:example}) the pairs $(X_1X_2X_3,Z_1)$,
+$(X_1X_2X_3,Z_2)$ and $(X_1X_2X_3,Z_3)$ all have the same syndromes and
+$\anti=\{1\}$, $\{2\}$, $\{3\}$ respectively. The reason is that
+$\sq{x}{z}=x_X[q]z_Z[q]+x_Z[q]z_X[q]$ is bilinear in the pair, so (ii) and (iii)
+cannot be written as parity checks.
+
+\begin{remark}[Fixing one operator makes it linear]
+For a \emph{fixed} $z$, the condition $\anti(x,z)=A_0$ for a prescribed set
+$A_0$ is the linear system $\sy{x}{z|_q}=[q\in A_0]$, $q=1,\dots,m$, since
+$\sy{x}{z|_q}=\sq{x}{z}$: $m$ extra
+parity checks on $x$ with a ``local syndrome''. This suggests an alternating
+scheme (fix $z$, solve for $x$, swap). The requirement is a set condition,
+though ($|\anti|\le g$, $o\in\anti$), not one fixed pattern, so it would need an
+enumeration over $A_0$. The code does not use this.
+\end{remark}
+
+\paragraph{6d. How the code enforces (ii) and (iii).} The search generates
+candidates that satisfy \ref{C1}--\ref{C3} and (i) by construction, and
+enforces (ii)--(iii) with four mechanisms.
+\begin{enumerate}[leftmargin=2em]
+  \item \emph{Ordering.} The target $o$ is placed last in the column order.
+        This keeps $o$ in the support whenever possible, which is
+        \emph{necessary} for $o\in\anti$ but not sufficient: $o$ may be
+        supported by only one operator, or by both with the same Pauli.
+  \item \emph{Test.} After each reduction, membership $q\in\anti$ is computed
+        for all qubits at once as
+        $(x_X[q]\wedge z_Z[q])\oplus(x_Z[q]\wedge z_X[q])$, together with the support
+        (\texttt{support\_and\_anti}), and then the violation
+        \begin{equation}\label{eq:nu}
+          \nu(x,z)=\max\bigl(0,|\anti|-g\bigr)+\bigl[\,|\anti|\text{ even}\,\bigr]
+                   +\bigl[\,o\notin\anti\,\bigr]
+        \end{equation}
+        (\texttt{violation}). $\nu=0$ exactly when \ref{C4} holds. Splitting
+        the terms gives a graded measure rather than a yes/no answer.
+  \item \emph{Repair} (\texttt{repair\_pair}). If $\nu>0$, greedy descent on
+        $\nu$. The moves are adding one row $T'_i$ of $T'$ to $x$, to $z$, or to both.
+        The move with the lowest key $\nu\cdot(m+1)+|\supp|$ is taken if it
+        strictly lowers $\nu$; this is repeated for at most 24 steps. Every move
+        adds a stabiliser, so the pair stays in $E$: \ref{C1}--\ref{C3} and (i)
+        are preserved, and only $\anti$ and the support move. If the descent
+        stalls with $\nu>0$, the candidate is discarded.
+  \item \emph{Polish} (\texttt{shorten\_pair}). Feasible pairs are improved by
+        steepest descent on $|\supp|$ over the same moves, accepting only moves
+        that keep $\nu=0$. So the output of every accepted iteration satisfies
+        \ref{C4}.
+\end{enumerate}
+In the Lee--Brickell variant (\texttt{lee\_brickell\_loop}) the test is applied
+to a whole neighbourhood at once. All pairs $(x+\sigma_x,\,z+\sigma_z)$, where
+$\sigma_x$ and $\sigma_z$ are sums of $p_x$ and $p_z$ rows of $\tilde T'$ with
+$p_x+p_z\le p$, are
+scored for support and \ref{C4} in one vectorised pass (\texttt{\_score\_pairs}).
+Repair runs only if none of them is feasible.
+
+\paragraph{6e. What is guaranteed.}
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{Feasibility of the output.} Only pairs with $\nu=0$ are ever
+        accepted, so every returned route satisfies \ref{C1}--\ref{C4}. Its
+        support is an upper bound on the optimum.
+  \item \emph{Optimality.} This is not guaranteed by the repair heuristics. It
+        comes from Theorem~\ref{thm:main}: in any iteration whose pivots avoid
+        the optimum's support, the reduction returns $(x^\ast,z^\ast)$ itself,
+        which already has $\nu=0$. Repair is then not invoked, and polish
+        cannot shorten an optimum. Repair and polish only raise the chance that the
+        \emph{other} iterations also produce good feasible routes. This is
+        what made ISD practical at large $n$, where plain rejection discards
+        most candidates (\texttt{gspf\_methods.tex}, \S5.3).
+\end{itemize}
+
+%======================================================================
+\section{Worked example: the 3-qubit repetition code}\label{sec:example}
+%======================================================================
+
+Qubits are numbered $1,2,3$ and the target is $o=3$. The code has
+\[
+  T=\begin{pmatrix}Z_1Z_2\\Z_2Z_3\end{pmatrix},\quad
+  x_0=\bar X=X_1X_2X_3,\quad z_0=\bar Z=Z_1 .
+\]
+
+\paragraph{The parity-check matrix.} Here $k=1$ and $\Lambda=\begin{psmallmatrix}\bar X\\\bar Z\end{psmallmatrix}$. Swap the halves of $T$, $\bar X$, $\bar Z$
+(columns $x_1x_2x_3\mid z_1z_2z_3$):
+\[
+  H=\begin{pmatrix}T\\ \Lambda\end{pmatrix}\Omega=
+  \left(\begin{array}{ccc|ccc}
+  1&1&0&0&0&0\\
+  0&1&1&0&0&0\\
+  0&0&0&1&1&1\\
+  1&0&0&0&0&0
+  \end{array}\right),
+  \qquad
+  \begin{aligned}
+  s_x&=H x_0\T=(0,0,0,1),\\ s_z&=H z_0\T=(0,0,1,0).
+  \end{aligned}
+\]
+Read the rows as conditions: $x_X[1]+x_X[2]=0$ and $x_X[2]+x_X[3]=0$ (commute with the
+stabilisers), $\sum_q x_Z[q]=0$ (commute with $\bar X$), $x_X[1]=1$ (anticommute
+with $\bar Z$). These force $x_X=111$, so every $X$-representative has weight $3$.
+
+\paragraph{The elimination.} Take the qubit order $(2,1,3)$, i.e.\ column order
+$x_2,z_2,x_1,z_1,x_3,z_3$:
+\[
+\begin{array}{l|cccccc}
+ & x_2&z_2&x_1&z_1&x_3&z_3\\\hline
+ Z_1Z_2 & 0&1&0&1&0&0\\
+ Z_2Z_3 & 0&1&0&0&0&1
+\end{array}
+\]
+\begin{itemize}[leftmargin=1.5em]
+  \item $x_2$: no row has a $1$, skip.
+  \item $z_2$: pivot on row 1; XOR it into row 2, which becomes $Z_1Z_3$.
+  \item $x_1$: no $1$ among the unused rows, skip.
+  \item $z_1$: pivot on row 2 ($Z_1Z_3$); XOR it into row 1, which becomes
+        $Z_2Z_3$.
+  \item Rank $2$ is reached, so stop. $J=\{z_2,z_1\}$ and $Q(J)=\{1,2\}$.
+\end{itemize}
+Reduced rows: $Z_2Z_3$ (pivot $z_2$), $Z_1Z_3$ (pivot $z_1$).
+
+\paragraph{The reduction.} $z_0=Z_1$ has a $1$ at $z_1$, so add $Z_1Z_3$, giving
+$z=Z_3$. $x_0=X_1X_2X_3$ has zeros at both pivots and stays. The output is
+\[
+  (x,z)=(X_1X_2X_3,\;Z_3),\qquad \anti=\{3\}\ni o,\qquad |\supp|=3 .
+\]
+This is optimal, since $x$ alone has weight $3$. Here $Q(J)=\{1,2\}$ meets
+$W^\ast=\{1,2,3\}$, so Theorem~\ref{thm:main} does not apply, yet the output is
+still optimal. The theorem is sufficient, not necessary. Here no route has
+smaller support, so any feasible output is optimal.
+
+\paragraph{The anticommutation condition (Step 6).} With the same $x=X_1X_2X_3$,
+the representatives of $\bar Z$ give
+\[
+\begin{array}{lcc}
+\toprule
+\text{pair} & \anti & \text{\ref{C4} with } o=3,\ g\ge1\\
+\midrule
+(X_1X_2X_3,\ Z_1) & \{1\} & \text{no: } o\notin\anti\\
+(X_1X_2X_3,\ Z_2) & \{2\} & \text{no: } o\notin\anti\\
+(X_1X_2X_3,\ Z_3) & \{3\} & \text{yes}\\
+\bottomrule
+\end{array}
+\]
+All three have odd $|\anti|$ (Proposition~\ref{prop:parity}), but only the last
+has the information at the target. Had the reduction returned $(X_1X_2X_3,Z_1)$,
+then $\nu=1$, and one repair move, adding $Z_1Z_3$ to $z$, gives $(X_1X_2X_3,Z_3)$
+with $\nu=0$ at unchanged support.
+
+\paragraph{A measurement (Step 4b).} Suppose qubit 2 was measured in the $X$
+basis, $\mu_1=X_2$ ($t=1$). Both generators anticommute with $X_2$, so
+$\Gamma=(1,1)\T$ and its left null space is spanned by $b=(1,1)$. Hence $T'=(Z_1Z_3)$ and $S'=\{I,\,Z_1Z_3\}$. Both
+seeds already commute with $X_2$, so they need no change. The candidates are
+$x\in\{X_1X_2X_3,\,Y_1X_2Y_3\}$ and $z\in\{Z_1,Z_3\}$, and every one of them
+commutes with $X_2$. The search never has to check \ref{C3}.
+
+\paragraph{A loss (Step 4a).} Suppose qubit 1 is lost, $L=\{1\}$. Cleaning
+$x_0$ requires $a$ with $a\,T_{L}=x_0|_{L}$. Restricted to qubit 1, the generators are
+$Z_1$ and $I$, i.e.\ $(x_1,z_1)=(0,1)$ and $(0,0)$, so every $aT$ has $(aT)_X[1]=0$, while $x_0|_1=X$ has $x_X[1]=1$. The
+system is inconsistent, so no route exists: the repetition code cannot
+tolerate the loss of any qubit for the $\bar X$ logical. In parity-check form,
+the loss row forces $x_X[1]=0$ while the $\bar Z$ row of $H$ forces
+$x_X[1]=1$. Preprocessing detects this before any sampling.
+
+%======================================================================
+\section{What carries over, and what does not}\label{sec:remarks}
+%======================================================================
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Carries over exactly.} The coset structure
+        (Steps 1--2), the uniqueness lemma, the success event
+        (Theorem~\ref{thm:main}), and Lee--Brickell. A sum of $p$ reduced rows
+        re-populates $p$ pivot columns, which recovers optima that meet
+        $Q(J)$ in a few columns (\texttt{lee\_brickell\_loop}).
+  \item \textbf{Changes form.} The metric is block weight (qubits, blocks of
+        $2$ for one operator and $4$ for the pair) rather than Hamming weight.
+        The order is therefore permuted per qubit, and the probability estimate
+        counts qubits.
+  \item \textbf{Absorbed by preprocessing.} \ref{C2} and \ref{C3} are linear.
+        They change the code ($T\to T'$, on $m$ surviving qubits) and the seed,
+        once per history, and are then satisfied by every candidate.
+  \item \textbf{Not part of decoding.} \ref{C4} is a quadratic
+        feasibility predicate. Its parity part is automatic
+        (Proposition~\ref{prop:parity}); the bound $|\anti|\le g$ and the target
+        condition are enforced by testing, repair and polishing (Step 6). ISD
+        tolerates it only because the success event
+        is defined by the support of the optimum. Candidates that violate it
+        are discarded or repaired, so the rejection rate becomes part of the
+        running time (\texttt{gspf\_methods.tex}, \S5.3).
+  \item \textbf{Direction of the reduction.} These notes show that ISD
+        \emph{solves} $g$-SPF: its linear part is an instance of syndrome
+        decoding. Hardness goes the other way and needs a separate argument. With no
+        history and $g$ unrestricted, the problem contains finding a shortest
+        logical operator, i.e.\ the stabiliser-code distance problem.
+\end{itemize}
+
+%======================================================================
+\appendix
+\section{Symbol list}\label{sec:symbols}
+%======================================================================
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.2\textwidth}p{0.74\textwidth}@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Classical decoding (Section~\ref{sec:isd})}}\\
+$N,K$ & length and dimension of a binary linear code $C\subseteq\F^N$\\
+$G,\ H$ & generator ($K\times N$) and parity-check ($(N-K)\times N$) matrix, $HG\T=0$\\
+$s,\ w$ & syndrome $s=He\T\in\F^{N-K}$; target weight\\
+$e_0,\ e,\ e^\ast$ & seed, generic vector, a minimum-weight element of $e_0+C$\\
+$a,\ b$ & coefficient vectors (codeword $aG$)\\
+$J,\ \overline J,\ R$ & information set ($|J|=K$, $G_J$ invertible), its complement, $R=\overline J$\\
+$M_J,\ e_J$ & columns $J$ of a matrix $M$; restriction of a vector $e$ to $J$\\
+$e^\star_J$ & unique coset element vanishing on $J$ (Lemma~\ref{lem:unique})\\
+$\pi,\ j_i$ & column order; $i$-th pivot column\\
+$\tilde G$ & row-reduced $G$\\
+$\rho_w$ & per-iteration success probability of Prange \eqref{eq:pw}\\
+$p$ & Lee--Brickell parameter (number of rows added)\\
+$\varepsilon_i$ & $i$-th unit vector\\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Stabiliser codes and $g$-SPF (Sections~\ref{sec:spf}--\ref{sec:translate})}}\\
+$n,k,r$ & physical qubits, logical qubits, $r=n-k$ stabiliser generators\\
+$v=(v_X\mid v_Z)$ & symplectic vector of a Pauli; $v_X[q],v_Z[q]$ its bits on qubit $q$\\
+$X[q],\ Z[q]$ & the two columns owned by qubit $q$\\
+$v|_q,\ v|_A$ & single-qubit factor on $q$; restriction to the qubit set $A$\\
+$\Omega,\ \sy{\cdot}{\cdot},\ \sq{\cdot}{\cdot}$ & symplectic matrix, symplectic product, contribution of qubit $q$\\
+$T,\ T_i,\ S$ & stabiliser tableau, its $i$-th row, stabiliser group $\rowsp T$\\
+$S^\perp$ & normaliser (symplectic complement of $S$)\\
+$\bar X_i,\bar Z_i,\ \Lambda$ & canonical logical operators; the matrix with these rows\\
+$x_0,z_0$ & seeds $\bar X_1,\bar Z_1$ of the protected logical qubit\\
+$x,z$ & candidate $X$- and $Z$-representatives\\
+$\supp(x,z),\ \anti(x,z)$ & joint support; anticommutation set\\
+$L,\ \mu_j,\ t$ & lost qubits; measurements $\mu_1,\dots,\mu_t$\\
+$g,\ o$ & budget on $|\anti|$; target qubit\\
+$h_i$ & $i$-th row of $\begin{psmallmatrix}T\\\Lambda\end{psmallmatrix}$\\
+$H,\ s_x,\ s_z$ & parity-check matrix $\begin{psmallmatrix}T\\\Lambda\end{psmallmatrix}\Omega$; syndromes of $x_0,z_0$\\
+$e=(x\mid z),\ \wtq$ & stacked pair; qubit weight $=|\supp(x,z)|$\\
+$S_L,\ m$ & stabilisers vanishing on $L$; number of surviving qubits $n-|L|$\\
+$\Gamma,\ r_L$ & commutation signs $\Gamma_{ij}=\sy{T_i}{\mu_j}$; $r_L=\dim S_L$\\
+$S',\ T'$ & stabilisers commuting with all $\mu_j$ and vanishing on $L$; a generator matrix\\
+$x_0',z_0'$ & preprocessed seeds\\
+$H',\ s_x'$ & extended parity-check matrix and syndrome (Step 4)\\
+$E$ & set of pairs satisfying \ref{C1}--\ref{C3}\\
+$\tilde T',\ J,\ Q(J)$ & row-reduced $T'$; its pivot columns; qubits owning a pivot column\\
+$x^\ast,z^\ast,\ W^\ast,\ w$ & an optimal route, its support, $w=|W^\ast|$\\
+$\ell,\ \rho$ & number of qubits needed for full rank; success probability at qubit level\\
+$c,\ c_x,\ c_z$ & stabiliser elements\\
+$\nu$ & violation of \ref{C4}, eq.~\eqref{eq:nu}\\
+$A_0$ & a prescribed anticommutation set (Remark in 6c)\\
+$\sigma_x,\sigma_z,\ p_x,p_z$ & sums of $p_x$, $p_z$ rows of $\tilde T'$ (Lee--Brickell)\\
+$[\,\cdot\,]$ & Iverson bracket\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}

@@ -1,0 +1,5 @@
+# Build with `latexmk -pdf NAME.tex` from this folder:
+# PDFs go to ../pdf, auxiliary files to ./build (ignored by git).
+$pdf_mode = 1;
+$out_dir = '../pdf';
+$aux_dir = 'build';

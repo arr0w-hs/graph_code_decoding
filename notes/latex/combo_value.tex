@@ -1,0 +1,575 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{example}[theorem]{Example}
+
+\newcommand{\Prb}{\Pr}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\U}{U}
+\newcommand{\VLP}{V_{\mathrm{LP}}}
+\newcommand{\VIE}{V_{\mathrm{IE}}}
+\newcommand{\Vlpx}{V_{\mathrm{lpx}}}
+
+\title{The \texttt{lpx} value function:\\ two certified lower bounds on the survival of an operator pool}
+\author{}
+\date{29 October 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+The rollout policies for unheralded loss score each candidate measurement by
+the value of the pool of g-SPF operators left in its two outcome branches. We
+argue that the right quantity to score is the probability that at least one
+operator of the pool survives the remaining losses, and show that it can be
+bounded from below in two complementary ways: by a survival-weighted packing
+LP, which follows from Finner's generalisation of H\"older's inequality, and by
+exact inclusion--exclusion over a dozen well-chosen operators. The LP is tight
+when the operators run over different qubits and loose when they overlap; the
+inclusion--exclusion term is the reverse. The value function \texttt{lpx} takes
+the larger of the two, which is still a certified lower bound. On six codes
+with $n\le 10$ a one-step lookahead with \texttt{lpx} falls $0.064$ short of
+the exact optimum summed over 18 cells, against $0.219$ for the previous best
+value function and $0.051$ for the exact survival probability itself.
+On six larger codes the picture reverses: \texttt{lpx} loses $0.024\pm0.007$
+to the previous best, and following the exact survival probability loses as
+much. The survival probability ignores that bases are committed one
+measurement at a time, which over a long horizon makes it the wrong target
+(Section~\ref{sec:large}).
+\end{abstract}
+
+\section{Setting}
+
+\paragraph{The decision problem.}
+A g-SPF pair $(x,z)$ is a representative $x$ of the logical $X$ and $z$ of the
+logical $Z$ that anticommute on at most $g$ qubits. Following the pair means
+measuring every other qubit of its support in the Pauli basis the pair carries
+there. Under unheralded loss each qubit is lost independently with probability
+$p$, and a loss is discovered only when the qubit is measured. The state is
+$s=(M,D)$: the measurements that succeeded, with their bases, and the qubits
+found dead. Untouched qubits remain independently lost with probability $p$, so
+the problem is a finite Markov decision process over $(M,D)$, solved exactly by
+\texttt{exact\_optimum} for $n\le 10$.
+
+\paragraph{Pools and requirement sets.}
+A policy works with a pool $\mathcal{P}$ of pairs (the full table on small
+codes, a sampled and replenished table on large ones). At state $s$ the
+\emph{live} pairs are those compatible with $s$: no support on a dead qubit,
+and on every measured qubit either the identity or the measured basis. For a
+live pair $i$ the \emph{requirement set} $R_i\subseteq Q_s$, with $Q_s$ the
+untouched qubits, is the set of qubits that must still be alive for the pair to
+succeed: its unmeasured support, minus the target qubit, and under the
+trusted-output convention minus its anticommuting qubits (under the strict
+convention those stay in $R_i$, since they are never tested). The pair
+succeeds if and only if $R_i\cap L=\emptyset$, where $L\subseteq Q_s$ is the
+random set of qubits that are, or will turn out to be, lost.
+
+\paragraph{The rollout.}
+For a candidate measurement of Pauli $P$ on qubit $q$, the two outcome branches
+transform the pool as a minor of its family of requirement sets:
+\begin{itemize}
+\item $q$ alive: pairs carrying neither $I$ nor $P$ at $q$ (or anticommuting
+  there) are deleted, and $q$ is removed from the remaining $R_i$
+  (\emph{contraction});
+\item $q$ lost: every pair whose support contains $q$ is deleted
+  (\emph{deletion}).
+\end{itemize}
+The one-step ($k=1$) rollout scores
+\begin{equation}\label{eq:score}
+  \mathrm{score}(q,P) \;=\; (1-p)\,V\bigl(\mathcal{R}^{\mathrm{alive}}_{q,P}\bigr)
+  \;+\; p\,V\bigl(\mathcal{R}^{\mathrm{dead}}_{q}\bigr)
+\end{equation}
+and takes the maximiser, for a value function $V$ of a family
+$\mathcal{R}=\{R_1,\dots,R_m\}$ of requirement sets. Under the strict
+convention the same $V$, applied to the finished pairs, also decides whether to
+stop.
+
+\section{What a value function should estimate}
+
+\begin{definition}
+For a family $\mathcal{R}$ of subsets of $Q$ and i.i.d.\ loss at rate $p$,
+the \emph{survival probability of the pool} is
+\[
+  \U(\mathcal{R}) \;=\; \Prb_L\bigl[\exists\, i:\ R_i\cap L=\emptyset\bigr].
+\]
+\end{definition}
+
+$\U$ is the heralded success probability from the current state, restricted to
+the pool: the chance that, if the remaining losses were announced, some pool
+operator would still work. It ignores that the bases must be committed one
+measurement at a time, which is precisely what the lookahead~\eqref{eq:score}
+puts back.
+
+\begin{lemma}\label{lem:commit}
+For any $(q,P)$ with $q\in Q_s$,
+\[
+  (1-p)\,\U\bigl(\mathcal{R}^{\mathrm{alive}}_{q,P}\bigr)+p\,\U\bigl(\mathcal{R}^{\mathrm{dead}}_{q}\bigr)
+  \;=\;\U(\mathcal{R}) \;-\; (1-p)\,\Delta_{q,P},
+\]
+where $\Delta_{q,P}\ge 0$ is the probability, given $q$ alive, that some route
+survives but every surviving route is incompatible with measuring $P$ on $q$
+(it carries $X$, $Y$ or $Z$ other than $P$ there, or anticommutes there).
+\end{lemma}
+
+\begin{proof}
+Condition $\U(\mathcal{R})$ on the status of $q$. Given $q$ lost, the surviving
+routes are those avoiding $q$, which is $\mathcal{R}^{\mathrm{dead}}_q$. Given
+$q$ alive, $q$ can be removed from every set; the routes compatible with $P$
+form $\mathcal{R}^{\mathrm{alive}}_{q,P}$, and the remaining probability is
+$\Delta_{q,P}$.
+\end{proof}
+
+So with $V=\U$ the rollout picks the measurement whose basis commitment
+destroys the least survival probability. This is the right target in practice:
+with the exact $\U$, computed by brute force over loss patterns, the $k=1$
+rollout reaches the exact optimum on the $d=3$ surface code at $p=0.1,0.2,0.3$
+and falls $0.051$ short summed over all 18 benchmark cells
+(Table~\ref{tab:small}). The other value functions in this study are
+approximations of $\U$; the question is how to compute a good one cheaply. We
+look for \emph{lower} bounds, for two reasons: their maximum is again a lower
+bound, so complementary bounds can be combined at no cost, and they are
+probabilities, which is what the stop rule and the $(1-p)/p$ mixing
+in~\eqref{eq:score} require.
+
+\paragraph{Two cheap brackets.}
+Write $H_i=\{R_i\cap L\neq\emptyset\}$ for ``route $i$ is hit'' and
+$P_i=\Prb[\overline{H_i}]=(1-p)^{|R_i|}$. All $H_i$ are increasing events in
+$L$, so Harris' inequality gives $\Prb[\bigcap_i H_i]\ge\prod_i\Prb[H_i]$, i.e.
+\begin{equation}\label{eq:harris}
+  \U(\mathcal{R}) \;\le\; 1-\prod_i\bigl(1-P_i\bigr) ,
+\end{equation}
+with equality when the $R_i$ are pairwise disjoint. Conversely, for any
+pairwise disjoint subfamily $\mathcal{D}\subseteq\mathcal{R}$, independence
+gives $\U(\mathcal{R})\ge 1-\prod_{i\in\mathcal{D}}(1-P_i)$; this is
+\texttt{union\_disjoint}. The LP bound below interpolates between these two:
+it allows overlapping routes, each counted with a fractional weight.
+
+\section{The packing bound}
+
+\subsection{Finner's inequality}
+
+\begin{theorem}[Finner, 1992]\label{thm:finner}
+Let $\mu=\bigotimes_{q\in Q}\mu_q$ be a product probability measure, and let
+$f_1,\dots,f_m\ge 0$ with $f_i$ depending only on the coordinates in
+$S_i\subseteq Q$. If $y_1,\dots,y_m\ge 0$ satisfy
+\[
+  \sum_{i:\,q\in S_i} y_i \;\le\; 1 \qquad\text{for every } q\in Q,
+\]
+then
+\[
+  \E\Bigl[\prod_i f_i\Bigr] \;\le\; \prod_i \|f_i\|_{1/y_i},
+  \qquad \|f\|_{1/y}=\bigl(\E f^{1/y}\bigr)^{y},\ \ \|f\|_{1/0}=\|f\|_\infty .
+\]
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+Induction on $|Q|$. Pick a coordinate $q$ and let $J=\{i: q\in S_i\}$. The
+factors with $i\notin J$ do not depend on $q$ and pass through the integral
+over $q$. For the others, H\"older's inequality on the probability space
+$\mu_q$ with exponents $1/y_i$, $\sum_{i\in J}y_i\le 1$, gives
+\[
+  \E_q\Bigl[\prod_{i\in J} f_i\Bigr]\;\le\;\prod_{i\in J}\bigl(\E_q f_i^{1/y_i}\bigr)^{y_i}
+  \;=:\;\prod_{i\in J} g_i ,
+\]
+where $g_i$ depends only on $S_i\setminus\{q\}$ and
+$\|g_i\|_{1/y_i}=\bigl(\E\,\E_q f_i^{1/y_i}\bigr)^{y_i}=\|f_i\|_{1/y_i}$. The
+constraints still hold for the sets $S_i\setminus\{q\}$, so the induction
+hypothesis applies to the family $\{g_i\}_{i\in J}\cup\{f_i\}_{i\notin J}$.
+\end{proof}
+
+\subsection{Application to the pool}
+
+Take $Q=Q_s$ with the i.i.d.\ loss measure, $S_i=R_i$, and
+$f_i=\mathbf 1_{H_i}$, the indicator that route $i$ is hit. Then
+$\prod_i f_i=\mathbf 1[\text{no route survives}]$ and, since $f_i$ is an
+indicator, $\|f_i\|_{1/y_i}=\Prb[H_i]^{y_i}=(1-P_i)^{y_i}$. Hence, for every
+$y$ in the \emph{packing polytope}
+\[
+  \Pi(\mathcal{R})=\Bigl\{y\ge 0:\ \sum_{i:\,q\in R_i}y_i\le 1\ \ \forall q\Bigr\},
+\]
+\[
+  \Prb[\text{no route survives}]\;\le\;\prod_i(1-P_i)^{y_i}
+  \;=\;\exp\Bigl(-\sum_i c_i\,y_i\Bigr),\qquad c_i=-\log\bigl(1-(1-p)^{|R_i|}\bigr).
+\]
+
+\begin{corollary}[\texttt{union\_lp}]\label{cor:lp}
+Let $F(\mathcal{R})=\max\{\sum_i c_iy_i:\ y\in\Pi(\mathcal{R})\}$. Then
+\[
+  \VLP(\mathcal{R}) \;:=\; 1-e^{-F(\mathcal{R})} \;\le\; \U(\mathcal{R}).
+\]
+Every feasible $y$ certifies a lower bound, so an approximate LP solution is
+still valid, only weaker.
+\end{corollary}
+
+\paragraph{Interpretation.}
+$F$ is a maximum flow in the sense of the clutter note: a fractional packing
+of routes with capacity one per qubit, in which a route is worth
+$c_i=-\log\Prb[H_i]$, large for short routes and decaying like
+$(1-p)^{|R_i|}$ for long ones. The LP dual is a weighted fractional cover,
+\[
+  F=\min\Bigl\{\sum_q \pi_q:\ \pi\ge 0,\ \sum_{q\in R_i}\pi_q\ge c_i\ \ \forall i\Bigr\},
+\]
+whose prices $\pi_q$ mark the saturated qubits (returned by
+\texttt{union\_lp(..., return\_duals=True)}).
+
+\paragraph{Special cases.}
+\begin{itemize}
+\item Integral $y\in\{0,1\}^m$ selects a disjoint subfamily, so
+  $\VLP\ge$ \texttt{union\_disjoint}.
+\item If all $R_i$ are disjoint, $y=\mathbf 1$ is feasible and $\VLP$
+  equals both $\U$ and the Harris bound~\eqref{eq:harris}.
+\item With $c_i\equiv 1$ the LP is the unweighted fractional packing number
+  $\tau^*$, i.e.\ \texttt{max\_flow}. That is not a probability and ignores
+  route length; see Section~\ref{sec:flow}.
+\end{itemize}
+
+\paragraph{Reduction to minimal sets.}
+If $R_j\subsetneq R_i$ then $c_j>c_i$ and every constraint containing $j$ also
+contains $i$, so moving the weight of $i$ onto $j$ keeps $y$ feasible and does
+not decrease the objective. Duplicates can be merged too. The LP therefore runs
+on the distinct inclusion-minimal sets only (and $\U$ is unchanged by this
+reduction as well). The implementation keeps the 256 lightest of them and
+solves with HiGHS, in about 1\,ms per call.
+
+\subsection{Where the LP is loose}
+
+Overlap costs capacity. A qubit shared by many routes caps their total weight
+at one, however different the routes are elsewhere.
+
+\begin{example}\label{ex:lp-loose}
+At $p=0.2$ (all values verified numerically):
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+family & $\U$ & $\VLP$ & $\VIE$ & Harris \eqref{eq:harris}\\
+\midrule
+$\{ab\},\{cd\}$ (disjoint) & 0.8704 & 0.8704 & 0.8704 & 0.8704\\
+$\{ab\},\{ac\}$ (one shared qubit) & 0.7680 & 0.6400 & 0.7680 & 0.8704\\
+$\{ab\},\{bc\},\{ac\}$ (triangle) & 0.8960 & 0.7840 & 0.8960 & 0.9533\\
+sunflower: core $a$, four petals of size 2 & 0.7866 & 0.5120 & 0.7866 & 0.9433\\
+\bottomrule
+\end{tabular}
+\end{center}
+In the sunflower every route contains $a$, so $\sum_i y_i\le 1$ and the LP
+counts a single route, $(1-p)^3=0.512$, while the truth is
+$(1-p)\bigl(1-(1-(1-p)^2)^4\bigr)=0.787$. The LP charges the shared qubit
+once per unit of flow, whereas survival only needs it alive once.
+\end{example}
+
+Families of g-SPF pairs are of exactly this kind. Any two pairs
+$(x_1,z_1)$, $(x_2,z_2)$ overlap, because $x_1$ and $z_2$ anticommute and
+must share a qubit. Only the target qubit, which is excluded from the
+requirement sets when it is fixed, can make two pair routes disjoint. On the
+large-code pools (no fixed target) there are no disjoint pairs of minimal
+requirement sets at all. The LP's slack is therefore structural, not
+incidental.
+
+\section{The inclusion--exclusion bound}
+
+For a subfamily $\mathcal{S}\subseteq\mathcal{R}$, $\U(\mathcal{S})\le\U(\mathcal{R})$
+since fewer routes can only survive less often, and $\U(\mathcal{S})$ is
+computable exactly by inclusion--exclusion. The event that all routes in
+$T\subseteq\mathcal{S}$ survive is the event that their union survives, so
+\begin{equation}\label{eq:ie}
+  \U(\mathcal{S})\;=\;\sum_{\emptyset\neq T\subseteq\mathcal{S}}(-1)^{|T|+1}\,
+  (1-p)^{\left|\bigcup_{i\in T}R_i\right|}.
+\end{equation}
+With bitmasks the $2^{|\mathcal{S}|}$ unions are built by doubling
+($u_{T\cup\{j\}}=u_T\,|\,R_j$), one vectorised OR and popcount per member;
+cancellation error is about $2^{m}\varepsilon\approx 10^{-12}$ for $m=12$.
+
+\paragraph{Choosing the subfamily.}
+With $m=12$ slots, taking the 12 lightest sets wastes them on near-duplicates.
+\texttt{\_coverage\_pick} fills them greedily: the shortest set first, then
+the set with the largest estimated marginal gain
+\[
+  \mathrm{gain}(R\mid\mathcal{S}) \;\approx\; (1-p)^{|R|}\prod_{S\in\mathcal{S}}\Bigl(1-(1-p)^{|S\setminus R|}\Bigr),
+\]
+the probability that $R$ survives while no chosen set does, factorised as if
+the chosen sets failed independently given $R$. A copy of a chosen set gains
+nothing; a set on fresh qubits keeps its full weight. The approximation only
+steers the choice; the value~\eqref{eq:ie} on the chosen sets is exact, so
+$\VIE:=\U(\mathcal{S})$ is a certified lower bound whatever is picked.
+
+\paragraph{Where it is loose.}
+$\VIE$ sees at most $m$ routes. When survival comes from many separate routes
+it saturates too early: for 20 disjoint routes of weight 3 at $p=0.3$,
+$\U=\VLP=0.99978$ but $\VIE=0.99353$, a factor 30 in the failure probability.
+This is the regime in which the LP is exact.
+
+\section{The combination}
+
+\begin{definition}[\texttt{union\_lpx}]
+\[
+  \Vlpx(\mathcal{R})\;=\;\max\bigl\{\VLP(\mathcal{R}),\ \VIE(\mathcal{R})\bigr\},
+\]
+with $\VIE$ computed on 12 coverage-picked sets and $\VLP$ on the 256 lightest
+minimal sets.
+\end{definition}
+
+Both terms are lower bounds on $\U$, so
+\[
+  \texttt{union\_disjoint}\;\le\;\VLP\;\le\;\Vlpx\;\le\;\U\;\le\;1-\prod_i(1-P_i).
+\]
+The two failure modes are complementary. Overlapping routes defeat the LP
+(Example~\ref{ex:lp-loose}) and are handled exactly by inclusion--exclusion as
+long as they fit into 12 slots. Many separate routes defeat the 12-slot sum and
+are handled exactly by the LP. A family that is both wide and heavily
+overlapping can defeat both, and then $\Vlpx$ is loose.
+
+\begin{remark}[\texttt{union\_coverage} is a lower bound too]
+The earlier value \texttt{union\_coverage} is the sum of the greedy gains over
+16 picked sets $S_1,\dots,S_{16}$. The true marginal gain of $S_k$ is
+$\Prb[\overline{H_{S_k}}\cap\bigcap_{j<k}H_{S_j}]
+=(1-p)^{|S_k|}\Prb\bigl[\bigcap_{j<k}\{(S_j\setminus S_k)\cap L\ne\emptyset\}\bigr]$,
+and by Harris' inequality the last probability is at least
+$\prod_{j<k}(1-(1-p)^{|S_j\setminus S_k|})$. So every factorised gain
+underestimates the true one, and the true gains telescope to
+$\U(\{S_1,\dots,S_{16}\})\le\U(\mathcal{R})$. Hence \texttt{union\_coverage}
+is a certified lower bound as well (confirmed on 3000 random families). It
+is not exact on the sets it picks, though: on the triangle it gives
+$0.794$ where $\VIE=\U=0.896$. It could be added to the maximum at negligible
+cost; in the current definition it is not.
+\end{remark}
+
+\paragraph{Cost.}
+One LP (about 1\,ms) plus $2^{12}=4096$ inclusion--exclusion terms per call,
+roughly 15 times the cost of \texttt{union\_coverage}. In the rollout this is
+57\,ms per decision on the $d=5$ surface code, comparable to the replenishment
+searches.
+
+\section{Evidence on small codes}
+
+Table~\ref{tab:small} compares value functions in the $k=1$ rollout, exactly
+over all loss patterns, on six codes with $n\le 10$, strict convention, $g=3$,
+target qubit $n-1$. The column ``exact $\U$'' replaces $V$ by the exact
+survival probability of the pool, computed by brute force; it is the reference
+for what a one-step lookahead on $\U$ can achieve. The last two columns use
+$k=2$ with the best inner action (the inner measurement in each branch is the
+one with the highest $k=1$ score under the same value function).
+
+\begin{table}[h]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lrcccrrrrrrr}
+\toprule
+ & & & & & \multicolumn{5}{c}{$k=1$, value} & \multicolumn{2}{c}{$k=2$, best inner}\\
+\cmidrule(lr){6-10}\cmidrule(lr){11-12}
+code & $n$ & $p$ & optimum & heralded & short & cov & lp & lpx & exact $\U$ & cov & lpx\\
+\midrule
+crazy(2,3) & 7 & 0.1 & 0.9769 & 0.9769 & $-0.0066$ & $0$ & $0$ & $0$ & $0$ & $0$ & $0$ \\
+ &  & 0.2 & 0.9011 & 0.9011 & $-0.0164$ & $0$ & $0$ & $0$ & $0$ & $0$ & $0$ \\
+ &  & 0.3 & 0.7752 & 0.7752 & $-0.0216$ & $0$ & $0$ & $0$ & $0$ & $0$ & $0$ \\
+\addlinespace
+crazy(2,4) & 9 & 0.1 & 0.9671 & 0.9736 & $-0.0065$ & $0$ & $0$ & $0$ & $0$ & $0$ & $0$ \\
+ &  & 0.2 & 0.8651 & 0.8808 & $-0.0157$ & $0$ & $0$ & $0$ & $0$ & $0$ & $0$ \\
+ &  & 0.3 & 0.7054 & 0.7251 & $-0.0197$ & $0$ & $0$ & $0$ & $0$ & $0$ & $0$ \\
+\addlinespace
+crazy(3,3) & 10 & 0.1 & 0.9975 & 0.9975 & $-0.0005$ & $-0.0005$ & $0$ & $-0.0005$ & $0$ & $-0.0005$ & $-0.0005$ \\
+ &  & 0.2 & 0.9783 & 0.9783 & $-0.0021$ & $-0.0021$ & $0$ & $-0.0021$ & $0$ & $-0.0021$ & $-0.0021$ \\
+ &  & 0.3 & 0.9243 & 0.9243 & $-0.0032$ & $-0.0032$ & $0$ & $-0.0032$ & $0$ & $-0.0032$ & $-0.0032$ \\
+\addlinespace
+hexagonal(3,3) & 10 & 0.1 & 0.9620 & 0.9720 & $-0.1552$ & $-0.0195$ & $-0.0022$ & $-0.0016$ & $-0.0083$ & $-0.0100$ & $-0.0059$ \\
+ &  & 0.2 & 0.8243 & 0.8686 & $-0.2037$ & $-0.0338$ & $-0.0139$ & $-0.0149$ & $-0.0145$ & $-0.0181$ & $-0.0155$ \\
+ &  & 0.3 & 0.6159 & 0.6925 & $-0.1727$ & $-0.0100$ & $-0.0403$ & $-0.0062$ & $-0.0242$ & $-0.0144$ & $-0.0220$ \\
+\addlinespace
+square(3,3) & 10 & 0.1 & 0.9642 & 0.9721 & $-0.1574$ & $-0.0204$ & $-0.0048$ & $-0.0007$ & $-0.0005$ & $-0.0115$ & $-0.0012$ \\
+ &  & 0.2 & 0.8330 & 0.8697 & $-0.2123$ & $-0.0372$ & $-0.0168$ & $-0.0142$ & $0$ & $-0.0231$ & $-0.0038$ \\
+ &  & 0.3 & 0.6295 & 0.6953 & $-0.1863$ & $-0.0324$ & $-0.0254$ & $-0.0201$ & $-0.0032$ & $-0.0221$ & $-0.0078$ \\
+\addlinespace
+surface $d{=}3$ & 9 & 0.1 & 0.8922 & 0.8928 & $-0.0852$ & $-0.0131$ & $-0.0131$ & $0$ & $0$ & $-0.0006$ & $0$ \\
+ &  & 0.2 & 0.7524 & 0.7556 & $-0.1304$ & $-0.0321$ & $-0.0321$ & $0$ & $0$ & $-0.0026$ & $0$ \\
+ &  & 0.3 & 0.5820 & 0.5884 & $-0.1349$ & $-0.0151$ & $-0.0413$ & $0$ & $0$ & $-0.0045$ & $0$ \\
+\midrule
+\multicolumn{5}{l}{summed shortfall} & 1.530 & 0.219 & 0.190 & 0.064 & 0.051 & 0.113 & 0.062 \\
+\bottomrule
+\end{tabular}
+\caption{Success probability minus the exact optimum (0: within $5\times10^{-5}$).
+``short'' is $(1-p)^{\min|R_i|}$; ``cov'' is \texttt{union\_coverage};
+``lp'' is $\VLP$; ``lpx'' is $\Vlpx$. Heralded is the upper bound
+$\E_L[\U(\text{full table})]$ at the initial state.}
+\label{tab:small}
+\end{table}
+
+\paragraph{Do the scores rank actions correctly?}
+A second test follows the optimal policy over all loss outcomes (2136 decision
+states, weighted by reach probability) and compares each value function's
+ranking of the available actions with the exact action values
+$Q^*(s,a)=(1-p)V^*(s_{\mathrm{alive}})+pV^*(s_{\mathrm{dead}})$. Over pairs of
+actions whose $Q^*$ differ:
+
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+value & regret & ordered right & tied & ordered wrong & separates equal $Q^*$\\
+\midrule
+short & 0.981 & 51.5\% & 41.5\% & 6.9\% & 4.3\%\\
+flow ($\tau^*$) & 0.414 & 64.7\% & 27.3\% & 8.0\% & 4.3\%\\
+lp & 0.455 & 75.6\% & 13.8\% & 10.6\% & 3.2\%\\
+cov & 0.187 & 85.2\% & 3.1\% & 11.7\% & 5.9\%\\
+lpx & 0.064 & 92.6\% & 3.6\% & 3.8\% & 1.4\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+Regret is $\max_aQ^*-Q^*(\text{chosen})$, summed over states with reach weights
+and over the 18 cells. \texttt{lpx} orders 93\% of the distinguishable pairs
+correctly and mis-orders a third as many as \texttt{cov}.
+
+\section{Why the unweighted flow does not work}\label{sec:flow}
+
+The clutter note's flow is $\tau^*$, the LP of Corollary~\ref{cor:lp} with
+$c_i\equiv1$. As a value function it falls about as far short as following the
+shortest operator (summed shortfall $3.4$). There are three reasons.
+\begin{enumerate}
+\item \emph{It is coarse.} $\nu\le\tau^*\le\tau$, and on these families
+  $\tau^*\le |Q_s|/\min_i|R_i|$, which is 2--3 at $n\le10$. Most benchmark
+  families are ideal ($\nu=\tau^*=\tau$), so $\tau^*$ is a small integer, and
+  one measurement changes it by at most one. At the first decision on the
+  $d=3$ surface code all 23 actions score 1.0 or 1.6, and ties are broken by
+  qubit index.
+\item \emph{It ignores length.} Under random loss a route of 3 qubits survives
+  far more often than one of 7, but both count one unit. The weight
+  $c_i=-\log(1-(1-p)^{|R_i|})$ is what turns the same LP into a useful value.
+\item \emph{It is not a probability.} Under the strict convention the stop rule
+  compares the value of the finished pairs with the value of continuing; with
+  counts the policy stops too early. On the crazy codes, where its action
+  ranking is in fact optimal, this alone costs $0.18$--$0.35$.
+\end{enumerate}
+On the large codes $\tau^*$ separates actions somewhat better, but pair routes
+always intersect, so it saturates near one after a few steps, and its best
+score is still tied in 30--100\% of decisions.
+
+\section{Why the exact \texorpdfstring{$\U$}{U} is not optimal}\label{sec:gap}
+
+By Lemma~\ref{lem:commit}, with $V=\U$ the score is
+$\U(\mathcal{R})-(1-p)\Delta_{q,P}$. Two consequences limit a one-step
+lookahead even with the exact $\U$:
+\begin{itemize}
+\item \emph{Ties.} Every action with $\Delta_{q,P}=0$ scores exactly
+  $\U(\mathcal{R})$, so such actions tie and are broken by qubit index.
+\item \emph{Myopia.} Only the immediate commitment loss is charged. An action
+  that is free now but forces a worse conflict later scores as well as one
+  that avoids it.
+\end{itemize}
+Following the exact-$\U$ policy over all loss patterns and splitting its
+shortfall into per-decision regrets (which sum exactly to the shortfall) shows
+both. Stop decisions contribute nothing. On square(3,3) the whole shortfall
+($0.0005$, $0$, $0.0032$ at $p=0.1,0.2,0.3$) comes from ties. On
+hexagonal(3,3) ($0.0083$, $0.0145$, $0.0242$), ties contribute $0.0054$,
+$0.0026$, $0.0045$ and strict ranking errors the rest; in the worst of these
+the chosen action's $\U$-score overstates its $Q^*$ by $0.04$--$0.10$. A
+two-step lookahead with exact $\U$ and the best inner action is optimal on
+square(3,3) at all three $p$ and reduces hexagonal(3,3) to $0.0059$, $0.0092$,
+$0.0143$.
+
+\section{Large codes}\label{sec:large}
+
+On six larger codes (crazy(4,6), square(5,5), triangular(5,5),
+hexagonal(5,5), surface $d=5,7$; $p=0.1,0.2,0.3$; sampled $g=3$ pools, no
+fixed output qubit; 200 loss draws per cell, differences paired on the same
+draws) \texttt{lpx} does not help. Pooled over the 18 cells, relative to
+k1-cov:
+\begin{center}
+\begin{tabular}{llc}
+\toprule
+setting & policy & success $-$ k1-cov\\
+\midrule
+replenished pools (study) & k1-lpx & $-0.024\pm0.007$\\
+ & k2-lpx, best inner & $-0.018\pm0.007$\\
+ & k2-cov, best inner & $+0.010\pm0.006$\\
+\addlinespace
+fixed pools & k1-lpx & $-0.031\pm0.007$\\
+ & k1, Monte Carlo $\U$ & $-0.030\pm0.008$\\
+\bottomrule
+\end{tabular}
+\end{center}
+A diagnostic along k1-cov trajectories on the fixed pools, with $\U$ estimated
+from 20\,000 shared loss samples, shows that \texttt{lpx} is not the problem.
+It is the closest estimate of $\U$ (mean bias $-0.01$ to $-0.17$ per cell,
+against $-0.06$ to $-0.20$ for \texttt{cov} and $-0.12$ to $-0.42$ for
+$\VLP$), the inclusion--exclusion term wins the maximum in 98--100\% of pools,
+and its ranking agrees best with $\U$ (mean $\U$-regret $0.0034$ per decision
+against $0.0074$ for \texttt{cov}). Yet following $\U$ itself loses as much as
+\texttt{lpx}. So \texttt{lpx} loses because it approximates $\U$ well, and
+$\U$ is the wrong target here.
+
+The reason is the myopia of Section~\ref{sec:gap} at a larger scale. $\U$
+credits a state with every route that survives the losses, but surviving
+routes often need different Paulis on shared qubits, and only one basis can be
+measured on each. At $n\le10$ few measurements remain and few such conflicts
+arise; on the large codes 20--40 remain, and $\U$ overvalues states whose
+routes later prove mutually incompatible. \texttt{cov} discounts overlapping
+routes heavily, which apparently acts as an accidental penalty for these
+conflicts.
+
+\subsection{Compatible clusters}
+
+Call routes $i,j$ \emph{compatible} if on every untouched qubit in both
+supports they carry the same Pauli, or both anticommute there. For a pairwise
+compatible family $\mathcal{F}$ the fixed plan ``measure the union of the
+supports in the agreed bases'' succeeds exactly when some route of
+$\mathcal{F}$ survives, so $\U(\mathcal{F})$ is achievable and
+\[
+  \max_{\mathcal{F}\ \text{compatible}}\U(\mathcal{F})\;\le\;V^*(s)\;\le\;\U(\mathcal{R}).
+\]
+The prototype value (scratch module \texttt{cluster.ClusterPolicy}) builds
+families greedily: from each of the 4 lightest routes as seed, the coverage
+pick of Section~4 restricted to routes compatible with all picked so far, up
+to 12; each family is valued exactly by~\eqref{eq:ie}, and the value is the
+best family. It is therefore a certified lower bound on $V^*$; at the initial
+state of all 18 small-code cells it lies below the exact optimum.
+
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+ & cluster & \texttt{cov} & \texttt{lpx} & exact / MC $\U$\\
+\midrule
+small codes, summed shortfall & $0.245$ & $0.219$ & $0.064$ & $0.051$\\
+large codes, fixed pools, vs k1-cov & $-0.002\pm0.007$ & $0$ & $-0.031\pm0.007$ & $-0.030\pm0.008$\\
+\bottomrule
+\end{tabular}
+\end{center}
+On the large codes the cluster value beats \texttt{lpx} by $0.029\pm0.007$ and
+ties \texttt{cov}; per code it gains $0.035$--$0.070$ on triangular(5,5) and
+loses $0.015$--$0.065$ on the surface codes. On the small codes it is too
+strict: on the crazy codes it reproduces the shortest-route policy exactly,
+where \texttt{cov} and \texttt{lpx} are optimal. Requiring agreement in advance
+forbids the rerouting after a loss that the policy actually performs. The
+optimal value lies between the cluster value (no adaptation) and $\U$
+(unlimited adaptation), and a good value function presumably has to
+interpolate between the two.
+
+\section{Caveats and open points}
+\begin{itemize}
+\item $\Vlpx$ bounds $\U$, the survival of the \emph{pool}, which upper-bounds
+  the optimal value of the state rather than estimating it. Over long
+  horizons this gap dominates (Section~\ref{sec:large}).
+\item The 256-set cap on the LP and the 12 slots of the inclusion--exclusion
+  term are tuning parameters; both only weaken the bound, never invalidate it.
+\item A family that is wide \emph{and} heavily overlapping defeats both terms.
+  A natural refinement would apply the LP to groups of overlapping routes
+  merged into blocks, each block valued exactly by inclusion--exclusion. Finner's
+  inequality applies unchanged to functions of the block unions.
+\end{itemize}
+
+\paragraph{References.}
+H.~Finner, A generalization of H\"older's inequality and some probability
+inequalities, \emph{Ann.\ Probab.}\ 20 (1992) 1893--1901.
+T.~E.~Harris, A lower bound for the critical probability in a certain
+percolation process, \emph{Proc.\ Cambridge Philos.\ Soc.}\ 56 (1960) 13--20.
+Code: \texttt{unheralded.union\_lp}, \texttt{union\_lpx}, \texttt{max\_flow},
+\texttt{union\_exact}, \texttt{\_coverage\_pick}; \texttt{value\_rollout},
+value kind \texttt{"lpx"}.
+
+\end{document}

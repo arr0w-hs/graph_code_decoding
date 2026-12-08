@@ -1,0 +1,1091 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\F}{\mathbb{F}_2}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\R}{\mathcal{R}}
+\newcommand{\Vs}{V^{*}}
+\newcommand{\Vdc}{V_{\mathrm{dc}}}
+\newcommand{\Vfam}{V_{\mathrm{fam}}}
+\newcommand{\VLP}{V_{\mathrm{LP}}}
+\newcommand{\VIE}{V_{\mathrm{IE}}}
+\newcommand{\lpx}{\ensuremath{\mathrm{lpx}}}
+\newcommand{\cov}{\ensuremath{\mathrm{cov}}}
+\newcommand{\supp}{\operatorname{supp}}
+
+\setlist{itemsep=2pt,topsep=4pt}
+
+\title{Logical routes under unheralded loss:\\ sampling, lower bounds and policies}
+\author{}
+\date{31 October 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A g-SPF measurement sequence under unheralded loss is a sequence of decisions:
+which qubit to measure next, and in which Pauli basis. We treat every g-SPF
+logical pair as a \emph{route} to success and choose measurements with a
+lookahead rollout that scores each action by a value function of the routes
+still alive. This note collects three parts of that work.
+\Cref{sec:isd} explains how the routes are sampled by information-set decoding
+(ISD). \Cref{sec:bounds} describes the value functions: certified lower bounds
+on the pool survival $U$, and certified lower bounds on the optimal success
+probability $\Vs$, each with the cause of its slack.
+\Cref{sec:results} reports the policies built on them. The main result is that
+a depth-2 search whose leaves are valued by the deferred-conflict bound $\Vdc$
+beats the coverage value \cov{} on six large codes by $+0.026\pm0.007$ in
+success probability, and beats depth-2 \cov{} by $+0.022\pm0.007$, while
+matching the best one-step values on the small codes.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Sampling logical routes with information-set decoding}\label{sec:isd}
+%======================================================================
+
+\subsection{g-SPF pairs as routes}
+
+Let the code on $n$ qubits have stabiliser generators given as the rows of
+$S\in\F^{r\times 2n}$ in symplectic form, and let $x_0,z_0\in\F^{2n}$ be
+representatives of a logical $\bar X$ and $\bar Z$. Every other representative
+pair is
+\begin{equation}
+  x = x_0 + aS,\qquad z = z_0 + bS,\qquad a,b\in\F^{r}.
+\end{equation}
+Write $\supp(x,z)$ for the qubits on which $x$ or $z$ acts, and
+\begin{equation}
+  A(x,z)=\{q:\ x_q \text{ and } z_q \text{ anticommute}\}
+\end{equation}
+for their anticommutation set. Because $\bar X$ and $\bar Z$ anticommute,
+$|A|$ is odd. The pair is a \emph{g-SPF pair} when $|A|\le g$ (and $A$
+contains the output qubit when one is fixed). On every other qubit of the
+support the two single-qubit Paulis commute, so they are equal or one is the
+identity, and the pair prescribes a single basis $P_q$ there.
+
+A g-SPF pair is a \emph{route}: measure every qubit of $\supp(x,z)\setminus A$
+in its basis $P_q$ and leave $A$ unmeasured. Under the strict convention used
+throughout, the qubits in $A$ are never tested and must also be alive for the
+route to succeed. All experiments use $g=3$.
+
+\subsection{The shortest pair is a coset-leader problem}
+
+Short routes need few measurements and survive loss with probability about
+$(1-p)^{|\supp|}$, so the sampler looks for pairs of small joint support:
+\begin{equation}
+  \min_{a,b}\ \bigl|\supp(x_0+aS,\ z_0+bS)\bigr|
+  \quad\text{subject to the g-SPF condition.}
+\end{equation}
+Without the g-SPF condition this is a minimum-weight coset-leader problem over
+$\F$, which is NP-hard in general. Greedy local search, adding one generator at
+a time, stalls in local minima. ISD instead takes a global step at every
+iteration.
+
+\paragraph{Prange's algorithm.} One iteration:
+\begin{enumerate}
+  \item draw a random order of the qubits;
+  \item row-reduce $S$ taking pivot columns in that order;
+  \item reduce $x_0$ and $z_0$ against the reduced rows, which zeroes them on
+        every pivot column.
+\end{enumerate}
+The reduced vectors are the unique coset elements that vanish on the pivot set
+$J$. If a minimum-weight pair has no support on the qubits of $J$, this
+iteration returns it. The pivot set is the information set; drawing it afresh
+makes every iteration an independent sample, so Prange's method has no
+local-minimum failure mode. Its success probability per iteration is roughly
+the chance that the information set misses the target support, about
+$\binom{n-w}{|J|}/\binom{n}{|J|}$ for a support of $w$ qubits, which is why it
+is the standard tool for estimating distances of quantum codes.
+
+\paragraph{The g-SPF condition: repair and polish.} A reduced pair is usable
+only if $|A|\le g$ (and contains the output qubit when one is fixed). Plain
+ISD discards the rest, and the rejection rate grows quickly with size: 0\% at
+$n=9$ but 96\% at $n=72$. A repair step instead adds generators greedily,
+descending first on the constraint violation and then on support, which turns
+most rejects into usable pairs. A polish step then runs steepest descent on
+the joint support while holding the g-SPF condition. (A tie-break that also
+shrinks $|A|$ at equal support was tried and reverted: it shortened pairs
+slightly but reduced pool diversity by 3--10\% and made rollouts worse,
+$-0.007\pm0.003$.)
+
+\paragraph{Measured qubits.} After some measurements a pair must also commute
+with every measured Pauli. Adding an arbitrary generator can break this, so
+the search is restricted to the generator combinations that commute with all
+measurements, the $\F$ null space of the symplectic products, and the seed is
+taken from a feasibility solve that already satisfies them.
+
+\subsection{Canteaut--Chabaud and Lee--Brickell}
+
+\paragraph{Canteaut--Chabaud.} Prange pays a full Gaussian elimination per
+iteration, $O(r^2\cdot 2n)$. Canteaut--Chabaud keeps the reduced matrix and
+moves to a neighbouring information set by swapping one pivot column out and
+one column in, a single elimination pass of cost $O(r\cdot 2n)$. The price is
+correlation: consecutive information sets differ in one column. A parameter
+\texttt{swaps} sets how many columns change per step, and periodic restarts
+prevent the walk from being trapped.
+
+For one loss pattern the cheaper samples do not pay: on BB(6,6) ($n=72$) the
+pure swap walk draws 2.5 times as many samples as Prange per second but finds
+slightly longer pairs, and with 16 swaps per step it is only 1.4\% better.
+For building pools it is a clear win, because the binding constraint is
+distinct supports per second: with 4 swaps per step it yields 3.2 times as
+many distinct operators as Prange at equal budget (one swap per step wastes
+56\% of its samples on duplicates), and the coverage of the pool rises by
+0.8, 3.4 and 10.4 points at $p=0.10, 0.15, 0.20$ on BB(6,6).
+
+\paragraph{Lee--Brickell.} Lee--Brickell additionally allows up to $p_{\mathrm{LB}}$
+nonzeros on the information set, by adding every combination of at most
+$p_{\mathrm{LB}}$ reduced rows to the reduced logicals. With $p_{\mathrm{LB}}=2$
+it finds 5--60 times more distinct pairs within two qubits of the minimum than
+Prange or Canteaut--Chabaud at equal time (0.5\,s), and finds the exact minimum
+in 92--96\% of target instances against 40--68\% for Prange at 20\,ms. A hybrid
+that screens information sets by their $p_{\mathrm{LB}}=0$ support does not
+help, because that support is uncorrelated with the best nearby pair
+($r\approx0.0$--$0.1$). Lee--Brickell is not yet used in the pools below.
+
+\subsection{From samples to pools}
+
+\paragraph{Static pools.} For each large code a pool is built once with the
+Canteaut--Chabaud loop (20{,}000 iterations, 4 swaps, no fixed output qubit,
+$g=3$). Pairs are deduplicated by support and the 1{,}500 lightest are kept.
+The codes are crazy(4,6), square(5,5), triangular(5,5), hexagonal(5,5) and the
+surface codes $d=5$ and $d=7$, with $n=25$--$26$ and $n=49$. Their routes are
+long: 10--13 qubits on average. On the small codes ($n\le10$) the complete
+table of pairs is enumerated instead.
+
+\paragraph{Replenishment.} During a run the pool can be refreshed by searching
+the residual code (the code given the measurements and losses so far): when the
+live routes drop below $\max(40,\ 0.25\times\text{start})$, a refresh of 300
+iterations, up to 6 per run, and short branch searches (100 iterations) inside
+the lookahead. Search takes 65--88\% of decision time. Branch searches are
+heavily redundant (12--29\% distinct pairs); refreshes on surface $d=7$ are
+not saturated (85--98\% distinct, 220--260 new routes per search).
+
+\paragraph{Recombination.} The halves of existing pairs combine: $(x_a,z_b)$,
+taken from any two pairs, is again a g-SPF pair if and only if $x_a$ and $z_b$
+anticommute on at most $g$ qubits and commute qubitwise everywhere else (the
+anticommutation count is automatically odd). This needs no search. It grows
+the pools 3--170 fold (surface $d=7$: from 1{,}500 to 162{,}000 routes).
+
+\paragraph{How rare compatibility is.} Two routes are \emph{compatible} if on
+every untouched qubit they share they need the same Pauli, or both anticommute
+there. Any two pairs conflict wherever the $x$ half of one anticommutes with
+the $z$ half of the other, unless both anticommute there. Only 2--5\% of route
+pairs are compatible on five of the six large codes; on crazy(4,6) it is 92\%,
+and there every value function in this note gives identical results. Without a
+fixed output qubit the requirement sets of any two pairs share a qubit, so no
+two routes are disjoint. These two facts drive most of what follows.
+
+%======================================================================
+\section{Lower bounds used as value functions}\label{sec:bounds}
+%======================================================================
+
+\subsection{The decision problem and the two targets}
+
+\paragraph{Loss and state.} Each qubit is lost independently with probability
+$p$, and a loss is revealed only when a measurement of that qubit returns no
+outcome. A state is the set of successful measurements with their bases plus
+the set of qubits found lost. A route is \emph{alive} if it has no support on a
+lost qubit and, on every measured qubit, carries the identity or exactly the
+measured basis and does not anticommute there. Its \emph{requirement set}
+$R_i$ is its untouched support (minus the output qubit), including its
+anticommuting qubits. It succeeds exactly when no qubit of $R_i$ is lost.
+
+\paragraph{Actions.} Measuring $P$ on $q$ has two branches. If $q$ is alive
+(probability $1-p$), routes that need another Pauli on $q$ or anticommute there
+die, and the rest drop $q$ from their requirement sets. If $q$ is lost
+(probability $p$), every route through $q$ dies. The policy may stop once a
+route is finished; it then succeeds if some finished route has its untested
+anticommuting qubits alive.
+
+\paragraph{Policies.} A rollout scores an action by
+\begin{equation}
+  \mathrm{score}(q,P) = (1-p)\,V(\text{alive child}) + p\,V(\text{lost child})
+\end{equation}
+for a value function $V$, takes the best action or stops. A depth-$k$ search
+does the same $k$ levels deep. On the small codes the problem is a finite MDP,
+solved exactly by backward induction; $\Vs$ denotes its optimal success
+probability.
+
+\paragraph{Two targets.} The \emph{pool survival}
+\begin{equation}
+  U(\R)=\Pr_L\bigl[\exists i:\ R_i\cap L=\emptyset\bigr],
+\end{equation}
+with $L$ the random set of lost untouched qubits, is the heralded success
+probability restricted to the pool: it ignores that bases must be committed
+one at a time. So $\Vs\le U$. The gap is exactly the commitment cost. For a
+fixed pool, measuring $P$ on $q$ lowers the expected $U$ by
+$(1-p)\Delta_{q,P}$, where $\Delta_{q,P}$ is the probability that, given $q$
+alive, some route survives but every surviving route needs something other
+than $P$ on $q$:
+\begin{equation}\label{eq:onestep}
+  (1-p)\,U(\text{alive child}) + p\,U(\text{lost child}) = U(s) - (1-p)\,\Delta_{q,P}.
+\end{equation}
+Conditioning $U$ on the status of $q$ gives this directly: if $q$ is lost the
+survivors avoid $q$, and if $q$ is alive the survivors compatible with $P$ form
+the alive child, while the rest of the probability is $\Delta_{q,P}$.
+
+Summing \eqref{eq:onestep} over a run gives the gap for any policy. A
+\emph{policy} $\pi$ is a rule that, at every state, either picks the next
+measurement (a qubit and a basis) or stops. Following $\pi$ from $s_0=s$ visits
+the states $s_0,s_1,\dots$; $T$ is the random step at which it stops, $s_T$ the
+final state, $\Delta_t$ the commitment loss of the measurement taken at step
+$t$, and $\E_\pi$ the expectation over the loss pattern. Write
+$\mathrm{done}_T$ for the routes that are \emph{finished} at $s_T$: every qubit
+they need measured has been measured, and only their never-tested
+anticommuting qubits remain. Then
+\begin{itemize}
+  \item $U(s_T)$ is the survival of all routes still alive at the end, finished
+        or not, each on its remaining requirement set;
+  \item $U(\mathrm{done}_T)$ is the survival of the finished routes alone, the
+        probability that some finished route has all its anticommuting qubits
+        alive. This is exactly the success probability of stopping at $s_T$.
+\end{itemize}
+By \eqref{eq:onestep}, $\E_\pi[U(s_T)]=U(s)-\E_\pi\bigl[\sum_{t<T}(1-p)\Delta_t\bigr]$,
+and the success probability of $\pi$ is $\E_\pi[U(\mathrm{done}_T)]$. Hence
+\begin{equation}\label{eq:gappi}
+  V^\pi(s) = U(s) - \E_\pi\Bigl[\sum_{t<T}(1-p)\Delta_t
+           + U(s_T)-U(\mathrm{done}_T)\Bigr],
+\end{equation}
+and minimising over $\pi$,
+\begin{equation}\label{eq:gap}
+  \Vs(s) = U(s) - \min_\pi \E_\pi\Bigl[\sum_{t<T}(1-p)\Delta_t
+           + U(s_T)-U(\mathrm{done}_T)\Bigr].
+\end{equation}
+Both charges are non-negative. The first is the survival destroyed by basis
+choices along the way; the second, $U(s_T)-U(\mathrm{done}_T)$, is the survival
+given up by stopping while some routes are unfinished. So $U\ge V^\pi$ for
+every policy, and the optimal policy is the one that wastes the least survival
+on commitments and on stopping. A one-step rollout on $U$ charges only the
+first term of the sum, $\Delta_0$, and treats every later term as zero.
+
+We use \emph{lower bounds} because the maximum of several lower bounds is
+again one, so complementary bounds combine at no cost, and because they are
+probabilities, which the score and the stop rule need. Bounds on $U$
+(\cref{sec:boundsU}) are cheap but inherit the commitment gap
+\eqref{eq:gap}; bounds on $\Vs$ (\cref{sec:boundsV}) are success probabilities
+of explicit fallback policies and so cannot be fooled by later commitments.
+\Cref{tab:slack} summarises all of them.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+bound & bounds & main cause of slack \\
+\midrule
+disjoint subfamily & $U$ & drops every overlapping route; any two g-SPF routes overlap \\
+packing LP $\VLP$ & $U$ & a shared qubit is charged once per unit of weight \\
+exact union $\VIE$ of 12 routes & $U$ & every route outside the 12 is ignored \\
+$\lpx=\max(\VLP,\VIE)$ & $U$ & families both wide and overlapping \\
+\cov{} (greedy gain sum) & $U$ & Harris product undercounts overlapping alternatives \\
+\midrule
+cluster & $\Vs$ & no adaptation: conflicting routes never used \\
+safe fallback $L$ & $\Vs$ & abandons a route at its first conflict; one route at a time \\
+family bound $\Vfam$ & $\Vs$ & conflicts between families still fatal \\
+deferred conflict $\Vdc$ & $\Vs$ & route set $S$ fixed in advance; $|S|\le 8$ \\
+lookahead $T^k\Vdc$ & $\Vs$ & route set re-chosen only $k$ times \\
+\bottomrule
+\end{tabular}
+\caption{The lower bounds used as value functions. Bounds on $U$ are not bounds
+on $\Vs$: read as estimates of $\Vs$ they carry the commitment gap
+\eqref{eq:gap} on top of their own slack.}
+\label{tab:slack}
+\end{table}
+
+%----------------------------------------------------------------------
+\subsection{Lower bounds on the pool survival \texorpdfstring{$U$}{U}}\label{sec:boundsU}
+%----------------------------------------------------------------------
+
+Write $H_i$ for the event that route $i$ is hit (some qubit of $R_i$ lost) and
+$P_i=(1-p)^{|R_i|}$ for its survival probability. The hit events are increasing
+in the set of lost qubits, so they are positively correlated, and Harris'
+inequality gives the upper bound $U\le 1-\prod_i(1-P_i)$.
+
+\paragraph{Disjoint routes.} For pairwise disjoint routes the events are
+independent, so any disjoint subfamily $D$ gives
+$U\ge 1-\prod_{i\in D}(1-P_i)$.
+\emph{Slack:} it throws away every route that overlaps another. Without a fixed
+output qubit any two g-SPF routes share a qubit, so it keeps a single route.
+
+\paragraph{The packing bound.} Give each route a weight $y_i\ge0$ such that the
+routes through any qubit share at most one unit:
+$\sum_{i:\,q\in R_i}y_i\le1$ for every untouched $q$. Then
+\begin{equation}
+  U \ \ge\ 1-\prod_i\Pr[H_i]^{y_i}
+     = 1-\exp\Bigl(-\sum_i c_i y_i\Bigr),\qquad
+  c_i=-\log\bigl(1-(1-p)^{|R_i|}\bigr),
+\end{equation}
+and the best weights solve a small linear program, $\VLP$.
+
+\begin{theorem}[Finner, 1992]
+Let the coordinates be independent and $f_i\ge0$ depend only on the
+coordinates in $S_i$. If $\sum_{i:\,q\in S_i}y_i\le1$ for every coordinate $q$,
+then $\E[\prod_i f_i]\le\prod_i\|f_i\|_{1/y_i}$.
+\end{theorem}
+
+With $f_i$ the indicator of $H_i$, $\E[\prod f_i]=1-U$ and
+$\|f_i\|_{1/y_i}=\Pr[H_i]^{y_i}$, which is the packing bound. Disjoint supports
+allow every $y_i=1$ (independence); one shared coordinate gives Hölder. Only
+inclusion-minimal requirement sets matter; we keep the 256 lightest, and one
+LP takes about 1\,ms. The LP dual prices the qubits; the qubits with positive
+price are the bottlenecks.
+\emph{Slack:} the LP charges a shared qubit once per unit of weight, while
+survival needs it alive only once. Four routes $\{a,b_j,c_j\}$ sharing only
+$a$ get total weight at most 1, so at $p=0.2$ the bound is $0.512$ where the
+truth is $0.787$. Since every two g-SPF routes overlap, this slack is built
+into the problem: on the large-code pools the packing bound is off by
+0.12--0.42.
+
+\paragraph{Exact survival of a few routes.} For any subfamily $\mathcal S$,
+$U(\mathcal S)\le U(\R)$, and inclusion--exclusion gives it exactly:
+\begin{equation}
+  \VIE = U(\mathcal S)=\sum_{\emptyset\ne T\subseteq\mathcal S}
+        (-1)^{|T|+1}(1-p)^{|\bigcup_{i\in T}R_i|}.
+\end{equation}
+We take $|\mathcal S|=12$ routes (4{,}096 terms), chosen greedily by the
+estimated marginal gain
+$\mathrm{gain}(R\mid\mathcal S)\approx(1-p)^{|R|}\prod_{S\in\mathcal S}
+\bigl(1-(1-p)^{|S\setminus R|}\bigr)$; the estimate only steers the choice, the
+sum is exact.
+\emph{Slack:} every route outside the 12 is ignored, so it saturates when
+survival comes from many separate routes: for 20 disjoint 3-qubit routes at
+$p=0.3$ it gives $0.99353$ where the truth is $0.99978$.
+
+\paragraph{The combination \lpx.} The two failure modes are complementary,
+so we take
+\begin{equation}
+  \lpx(\R)=\max\{\VLP(\R),\ \VIE(\R)\}\ \le\ U(\R).
+\end{equation}
+\emph{Slack:} a family that is both wide and heavily overlapping defeats both.
+On the large-code pools this is the norm: the exact term carries the maximum in
+98--100\% of pools.
+
+\paragraph{The greedy gain sum \cov.} Summing the gains of the 16
+greedily picked routes,
+\begin{equation}
+  \cov(\R)=\sum_{k}(1-p)^{|S_k|}\prod_{j<k}\bigl(1-(1-p)^{|S_j\setminus S_k|}\bigr),
+\end{equation}
+is also a lower bound on $U$: each term bounds the probability that $S_k$
+survives while all earlier picks are hit, by Harris' inequality applied given
+$S_k$ alive.
+\emph{Slack:} the product treats the earlier routes' hits as independent given
+$S_k$ alive, which undercounts alternatives that share qubits outside $S_k$;
+and only 16 routes enter. Read differently, \cov{} is the value of a fallback
+policy that follows the routes in order and detects every loss for free,
+before anything harmful is committed (\cref{sec:boundsV}). This undercount turns
+out to be useful on the large codes (\cref{sec:results}).
+
+%----------------------------------------------------------------------
+\subsection{Lower bounds on the optimal value \texorpdfstring{$\Vs$}{V*}}\label{sec:boundsV}
+%----------------------------------------------------------------------
+
+Every explicit policy $\pi$ gives $V^\pi\le\Vs$. Each bound below is the exact
+success probability (or a certified lower bound on it) of a simple fallback
+policy, so it accounts for basis commitments by construction.
+
+\paragraph{Compatible clusters.} For a family $\mathcal F$ of pairwise
+compatible routes, measuring the union of their supports in the agreed bases
+succeeds exactly when some member survives. Hence
+$\max_{\mathcal F}U(\mathcal F)\le\Vs$. We build families greedily from each
+of the 4 lightest routes, adding compatible routes by coverage gain up to 12,
+and value each exactly.
+\emph{Slack:} no adaptation. After a loss the optimal policy switches to a
+route that conflicted with the one it was following; the cluster never does.
+With 2--5\% of route pairs compatible, the families are small.
+
+\paragraph{The safe fallback bound $L$.} Take a priority list $S_1,S_2,\dots$
+and split the qubits of $S_j$ into conflict qubits $K_j$ (conflicting with
+another listed route), anticommuting qubits $A_j$ (never measured) and safe
+qubits. The policy follows the first route not known dead, measuring its safe
+qubits first. If $S_k$ survives and every earlier $S_j$ shows a loss in
+$D_{jk}=S_j\setminus(S_k\cup K_j\cup A_j)$, every earlier route is found dead
+before anything harmful to $S_k$ is committed. These events are disjoint in
+$k$, and given $S_k$ alive they are increasing, so Harris gives
+\begin{equation}
+  \Vs\ \ge\ L=\sum_k(1-p)^{|S_k|}\prod_{j<k}\Bigl(1-(1-p)^{|S_j\setminus(S_k\cup K_j\cup A_j)|}\Bigr).
+\end{equation}
+\cov{} is the same sum with $S_j\setminus S_k$ in place of the safe sets.
+\emph{Slack:} the policy gives up a route at its first conflict qubit; losses
+on never-measured anticommuting qubits cannot be detected; compatible routes
+are not completed together; the priority order is fixed.
+
+\paragraph{The family bound $\Vfam$.} The priority list now holds families
+$F_1,F_2,\dots$ of pairwise compatible routes, one plan per family. A family is
+abandoned once every member has shown a loss in its safe set
+$D_s=R_s\setminus(K_F\cup A_s)$, with $K_F$ the family's conflict qubits with
+routes outside it. Crediting member $r$ of $F_k$ when it survives, the earlier
+members of $F_k$ do not, and every earlier family was abandoned safely,
+\begin{equation}
+  \Vfam=\sum_k\sum_{r\in F_k}(1-p)^{|R_r|}\Bigl[1-U\bigl(\{R_{r'}\setminus R_r: r'\text{ before } r\}\bigr)\Bigr]
+  \prod_{j<k}\prod_{s\in F_j}\Bigl(1-(1-p)^{|D_s\setminus R_r|}\Bigr)\ \le\ \Vs.
+\end{equation}
+With singleton families $\Vfam=L$; with one family it is the cluster value.
+Families come from greedily colouring the conflict graph of the 20 routes \cov{}
+would pick.
+\emph{Slack:} conflicts between families remain fatal, and losses are credited
+only on safe sets. It is at least $L$ on 92--100\% of states and at least the
+cluster value on 90--100\%, but dominates neither, since each picks its own
+routes.
+
+\paragraph{The deferred-conflict value $\Vdc$.} The fallback bounds give up at
+the first conflict; $\Vdc$ plays the conflicts optimally. For the $m\le8$ routes
+\cov{} would pick, call an untouched qubit \emph{safe} if every route needing it
+needs the same Pauli and none anticommutes there, and a \emph{conflict} qubit
+if routes need different Paulis there or one anticommutes while another needs
+a measurement. The policy measures every safe qubit first (this commits
+nothing), then plays the conflict qubits optimally given the surviving routes,
+stopping when that is best. Its success probability is
+\begin{equation}
+  \Vdc=\sum_{T\subseteq S}\Pr[\text{exactly the routes } T \text{ survive the safe phase}]\cdot W(T)\ \le\ \Vs .
+\end{equation}
+The probability that all routes in $T'$ survive the safe phase is $(1-p)$ to
+the number of their combined safe qubits; inclusion--exclusion over the
+routes outside a set turns these into the probabilities that \emph{exactly}
+that set survives (\cref{app:incexc}). $W$ is an exact DP over the
+conflict qubits with state (live routes, touched conflict qubits),
+\begin{equation}
+  W(\ell,\tau)=\max\Bigl\{\mathrm{stop}(\ell,\tau),\ \max_{(j,P)}\bigl[(1-p)W(\ell\setminus\kappa_{j,P},\tau\cup j)+p\,W(\ell\setminus t_j,\tau\cup j)\bigr]\Bigr\},
+\end{equation}
+where $\kappa_{j,P}$ are the routes killed by measuring $P$ on $j$, $t_j$ the
+routes touching $j$, and the stop value is the exact probability that some
+finished route has its anticommuting qubits alive. Routes are admitted in
+\cov's order while the conflict qubits stay at most 12 (10 on the large
+codes). With no conflict qubits $\Vdc$ is the exact union of the $m$ routes.
+At the initial state of square(5,5) at $p=0.2$ it equals the exact optimum
+restricted to the same 4 or 6 routes (0.567 and 0.631) in 0.8\,ms and 6\,ms
+instead of 1.4\,s and 34\,s. The compiled implementation merges states that
+differ only in touched qubits no live route needs, skips measurements no live
+route needs, and caches results across calls; a call takes about 1\,ms.
+\emph{Slack:} (i) the route set $S$ is fixed at the state, while the optimal
+policy re-chooses routes as losses are revealed; (ii) routes outside $S$ get no
+credit, and on surface $d=7$ the conflict cap admits only about 4 routes;
+(iii) safe-first ordering, which cost nothing in the exact checks.
+\Cref{app:vdcex} works through $\Vdc$ on three routes.
+
+\paragraph{Lookahead on $\Vdc$.} Let $T$ be the Bellman operator,
+$(TV)(s)=\max\{\mathrm{stop}(s),\ \max_a[(1-p)V(s_{\mathrm{alive},a})+pV(s_{\mathrm{lost},a})]\}$.
+$T$ is monotone and $T\Vs=\Vs$, so $V\le\Vs$ implies $T^kV\le\Vs$ for every
+$k$: each lookahead value is again a certified lower bound, and restricting the
+inner actions to a shortlist keeps it one. If moreover $V\le TV$, the
+sequence is non-decreasing, $V\le TV\le T^2V\le\dots\le\Vs$. We value a child
+by the larger of $\Vdc$ on a fresh route set and $\Vdc$ on the parent's set
+restricted to its live routes, so that continuing the parent's fallback policy
+remains available; $V\le TV$ then held on every state tested. Each application
+of $T$ re-chooses the route set once, which addresses slack (i) directly;
+\cref{app:vdcex} shows one step closing the whole gap in a small example.
+\emph{Slack:} the route set is re-chosen only $k$ times, and in the policy the
+inner actions are cut to a shortlist of 10. In the policy the stop value is
+$\lpx$ of the finished routes' anticommuting sets, itself a lower bound on the
+exact stop value, so the value stays certified.
+
+\paragraph{Checks against the exact optimum.} On the small codes, at states
+reached by the optimal policy (reach-weighted) and uniformly sampled states:
+
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+& violations & \multicolumn{2}{c}{mean $\Vs-$bound} \\
+\cmidrule(l){3-4}
+bound & of bound $\le\Vs$ & reached states & uniform states \\
+\midrule
+$T^2\Vdc$ & 0 of 7{,}436 & 0.0001 & 0.00001 \\
+$T\Vdc$ & 0 of 7{,}436 & 0.0007 & 0.0002 \\
+$\Vdc$ & 0 of about 29{,}000 & 0.0034 & 0.0020 \\
+$\Vfam$ & 0 of about 29{,}000 & 0.0083 & 0.0045 \\
+cluster & 0 of about 29{,}000 & 0.0090 & 0.0040 \\
+$L$ & 0 of about 29{,}000 & 0.0167 & 0.0055 \\
+\midrule
+\cov{} (bound on $U$, not $\Vs$) & -- & 0.0075 & 0.0029 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+One lookahead step closes about 80\% of $\Vdc$'s slack and two steps about
+96\%. The slack is concentrated: only 7\% of reached states have slack above
+$10^{-4}$, and on those one step closes all of it in the median case. The
+increments do not shrink geometrically but stop after one step (median
+$(T^2V-TV)/(TV-V)=0$), so extrapolating the sequence adds nothing; Aitken's
+$\Delta^2$ estimate overshoots $\Vs$ on 0.9\% of states and is less accurate
+than $T^2\Vdc$. This confirms that most of $\Vdc$'s slack is cause (i).
+
+%----------------------------------------------------------------------
+\subsection{An estimate built from the bounds}\label{sec:weighted}
+%----------------------------------------------------------------------
+
+Let $S$ be the routes $\Vdc$ scores, $\eta=\Vdc(S)/U(S)$ their commitment
+efficiency, and $U_{\mathrm{pool}}$ the survival of the whole pool, estimated
+by \lpx. The \emph{efficiency-weighted} value is
+\begin{equation}
+  \lpx\cdot\frac{\Vdc(S)}{U(S)} = \Vdc(S)+\eta\,\bigl(U_{\mathrm{pool}}-U(S)\bigr).
+\end{equation}
+The second form reads it as the certified value of the top routes plus the
+survival of the routes outside $S$, discounted at the efficiency measured on
+$S$. It lies between $\Vdc(S)$ and $U_{\mathrm{pool}}$ but is an estimate, not
+a bound. On the small codes it is conservative: it never exceeded $\Vs$ on
+about 29{,}000 states, and its spread is lowest for a factor $c\approx1$--$1.25$
+in $\Vdc+c\,\eta\,(\lpx-U(S))$. The efficiency $\eta$ does not change when $S$
+is enlarged (0.96--0.97 for $|S|$ from 3.8 to 7.3); what changes is only how
+survival is split between the certified and the estimated term.
+
+%======================================================================
+\section{Policies built on these values}\label{sec:results}
+%======================================================================
+
+\subsection{Setting}
+
+\emph{Small codes}: crazy(2,3), crazy(2,4), crazy(3,3), hexagonal(3,3),
+square(3,3) and surface $d=3$ ($n\le10$), complete tables of pairs, a fixed
+output qubit, $p=0.1,0.2,0.3$. Policies are evaluated exactly over all loss
+patterns; we report the shortfall from $\Vs$ summed over the 18 cells.
+Ties between equally scored actions are broken by order, which moves these
+totals by about 0.004.
+\emph{Large codes}: the six codes of \cref{sec:isd} on their static pools of
+1{,}500 routes, no output qubit, 200 shared loss draws per cell. We report the
+change in success probability against \cov, paired on the same draws, averaged
+over the 18 cells with its standard error. All runs use $g=3$ and the strict
+convention; one-step policies shortlist 10 actions, depth-2 policies also take
+the best of 10 inner actions.
+
+\subsection{Overview}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.95\textwidth, height=0.6\textwidth,
+  xlabel={small codes: summed shortfall from $\Vs$ (18 cells, lower is better)},
+  ylabel={large codes: success vs \cov{} (higher is better)},
+  xmin=0, xmax=0.38, ymin=-0.045, ymax=0.04,
+  grid=major, grid style={gray!20},
+  tick label style={font=\small}, label style={font=\small},
+  yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=3},
+  xticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
+  scaled ticks=false,
+  xtick={0,0.05,...,0.35}, ytick={-0.04,-0.03,...,0.04},
+]
+\addplot[only marks, mark=*, mark size=1.8pt, gray!70!black,
+  error bars/.cd, y dir=both, y explicit, error bar style={gray!50}]
+  coordinates {
+  (0.051,-0.030) +- (0,0.008)  (0.032,-0.028) +- (0,0.007)  (0.064,-0.031) +- (0,0.007)
+  (0.219,0.000) +- (0,0)       (0.245,-0.002) +- (0,0.007)  (0.357,-0.007) +- (0,0.007)
+  (0.196,-0.002) +- (0,0.007)  (0.165,-0.001) +- (0,0.007)  (0.179,-0.016) +- (0,0.007)
+  (0.078,-0.002) +- (0,0.007)
+};
+\addplot[only marks, mark=square*, mark size=2pt, blue!70!black,
+  error bars/.cd, y dir=both, y explicit, error bar style={blue!40}]
+  coordinates { (0.061,0.000) +- (0,0.007) (0.073,0.008) +- (0,0.007) (0.053,0.005) +- (0,0.007) };
+\addplot[only marks, mark=triangle*, mark size=2.6pt, red!70!black,
+  error bars/.cd, y dir=both, y explicit, error bar style={red!40}]
+  coordinates { (0.113,0.004) +- (0,0.006) (0.062,0.026) +- (0,0.007) };
+\begin{scope}[every node/.style={font=\scriptsize, inner sep=1.5pt}]
+\node[anchor=south east] at (axis cs:0.032,-0.028) {u16};
+\node[anchor=north] at (axis cs:0.051,-0.0385) {exact $U$};
+\node[anchor=west] at (axis cs:0.066,-0.031) {\lpx};
+\node[anchor=north west] at (axis cs:0.079,-0.003) {$\Vdc$};
+\node[anchor=north east] at (axis cs:0.060,-0.001) {$\lpx\cdot\Vdc/U$};
+\node[anchor=south east] at (axis cs:0.052,0.006) {$c=0.75$};
+\node[anchor=south west] at (axis cs:0.074,0.009) {$c=0.5$};
+\node[anchor=north west] at (axis cs:0.114,0.0025) {depth-2 \cov};
+\node[anchor=west] at (axis cs:0.065,0.026) {depth-2, $T\Vdc$ at the children};
+\node[anchor=south] at (axis cs:0.219,0.001) {\cov};
+\node[anchor=north west] at (axis cs:0.166,-0.002) {$\Vfam$};
+\node[anchor=north] at (axis cs:0.196,-0.0095) {$\max(L,\text{cluster})$};
+\node[anchor=north west] at (axis cs:0.246,-0.003) {cluster};
+\node[anchor=west] at (axis cs:0.181,-0.016) {$\lpx\cdot\Vfam/U$};
+\node[anchor=east] at (axis cs:0.355,-0.007) {$L$};
+\end{scope}
+\end{axis}
+\end{tikzpicture}
+\caption{Every policy value on both benchmarks. Grey circles: one-step values
+(bounds on $U$ or $\Vs$); blue squares: the efficiency-weighted estimate
+$\Vdc+c\,\eta\,(\lpx-U(S))$ at $c=1$ (labelled $\lpx\cdot\Vdc/U$) and the
+shrink factors $c=0.75$ and $0.5$; red triangles: depth-2 search. Error bars are one standard
+error of the paired large-code difference. The upper-left corner is best.}
+\label{fig:overview}
+\end{figure}
+
+\Cref{fig:overview} places every value on both benchmarks. Three groups stand
+out.
+\begin{itemize}
+  \item \emph{Bounds and estimates of $U$} (exact $U$, \lpx, u16, the exact
+        union of \cov's own 16 routes) are best on the small codes
+        (0.032--0.064) and lose about 0.03 to \cov{} on the large codes.
+  \item \emph{One-step bounds on $\Vs$} (cluster, $L$, $\Vfam$, $\Vdc$) remove
+        that loss and tie \cov{} on the large codes; only $\Vdc$ is also good on
+        the small codes (0.078). The weighted estimate of \cref{sec:weighted}
+        keeps the small-code accuracy of \lpx{} (0.061) and ties \cov.
+  \item \emph{Depth-2 search with $T\Vdc$ at the children} is the only policy
+        clearly above \cov{} on the large codes ($+0.026\pm0.007$) while
+        matching the best one-step values on the small codes (0.062).
+\end{itemize}
+
+\subsection{Why \texorpdfstring{$U$}{U} is the wrong target on the large codes}
+
+With $V=U$ a one-step rollout charges only the commitment of the current
+measurement, $(1-p)\Delta_{q,P}$, and none of the later terms in
+\eqref{eq:gap}. On the small codes few measurements remain and the omitted sum
+is small: the exact $U$ is within 0.051 of optimal, and on surface $d=3$ it is
+optimal. Its remaining gap splits into ties (every action that rules out no
+surviving route scores exactly $U$) and ranking errors from conflicts at later
+measurements. On the large codes 20--40 measurements remain and the omitted sum
+dominates: following a Monte Carlo estimate of $U$ (20{,}000 shared loss samples)
+loses $0.030\pm0.008$ to \cov, and \lpx{} loses $0.031\pm0.007$ \emph{because}
+it tracks $U$ well (it is the closer estimate of $U$ and ranks actions closest
+to it).
+
+\cov's advantage lies in its estimator, not its routes: valuing \cov's own 16
+routes exactly (u16) loses $0.028\pm0.007$. Discounting conflicting picks
+explicitly does not help ($-0.005$ and $-0.017$). Where \cov{} and $U$ choose
+differently, \cov's choice has less conflict mass (62\% of cases against 30\%),
+a shorter shortest route (48\% against 10\%) and about 48 fewer minimal routes.
+Route length decides between the two: on small codes with the pool subsampled
+from the complete table,
+
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+pool & mean route length & \cov & \lpx \\
+\midrule
+lightest 1{,}500 pairs & 6.8--7.4 & 0.225 & \textbf{0.077} \\
+lightest 200 pairs & shorter & 0.204 & \textbf{0.093} \\
+complete table & 8.4--9.3 & 0.219 & \textbf{0.064} \\
+random 1{,}500 pairs (none of the shortest) & 8.4--9.3 & \textbf{0.087} & 0.519 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent so with long routes, as on the large codes, the overvaluation of
+U-type values dominates.
+
+\subsection{One-step results}
+
+\begin{center}\small
+\begin{tabular}{@{}llcc@{}}
+\toprule
+value & kind & large codes: vs \cov & small codes: shortfall \\
+\midrule
+exact $U$ / Monte Carlo $U$ & target & $-0.030\pm0.008$ & 0.051 \\
+u16 (exact union of \cov's routes) & $\le U$ & $-0.028\pm0.007$ & 0.032 \\
+\lpx & $\le U$ & $-0.031\pm0.007$ & 0.064 \\
+\cov & $\le U$ & 0 & 0.219 \\
+\midrule
+cluster & $\le\Vs$ & $-0.002\pm0.007$ & 0.245 \\
+$L$ & $\le\Vs$ & $-0.007\pm0.007$ & 0.357 \\
+$\max(L,\text{cluster})$ & $\le\Vs$ & $-0.002\pm0.007$ & 0.196 \\
+$\Vfam$ & $\le\Vs$ & $-0.001\pm0.007$ & 0.165 \\
+$\Vdc$ & $\le\Vs$ & $-0.002\pm0.007$ & 0.078 \\
+\midrule
+$\lpx\cdot\Vfam/U$ & estimate & $-0.016\pm0.007$ & 0.179 \\
+$\lpx\cdot\Vdc/U$ ($c=1$) & estimate & $+0.000\pm0.007$ & 0.061 \\
+shrink $c=0.75$ & estimate & $+0.005\pm0.007$ & 0.053 \\
+shrink $c=0.5$ & estimate & $+0.008\pm0.007$ & 0.073 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+  \item The certified bounds on $\Vs$ remove \lpx's large-code loss but do not
+        beat \cov. They are different policies from \cov, though: $L$ and \cov{}
+        differ on 14--36\% of draws, with cells such as square(5,5) at $p=0.1$
+        ($+0.095\pm0.031$ for $L$) and surface $d=7$ at $p=0.3$
+        ($-0.105\pm0.040$).
+  \item With $\Vfam$ as numerator the weighted value fails ($\Vfam$ is too loose:
+        its efficiency is about 0.60 at the initial state of square(5,5) where
+        the true value is about 0.87); with $\Vdc$ it works.
+  \item The weighted value beats $\Vdc$ on the small codes by about 0.017. Of the
+        44 states where they disagree, 40\% of the weight is exact ties settled
+        by rounding; in the 7 real preferences the weighted choice is better in 6,
+        and in all 7 it keeps more survival outside $S$. Raising $\Vdc$'s route
+        limit does not close the gap (0.072 at 12 or 16 routes).
+  \item The shrink factor $c$ is a weak knob: values in 0.5--1 tie \cov{} on the
+        large codes, and $c>1$ degrades quickly (0.090 at $c=1.25$, 0.171 at
+        $c=2$ on the small codes). The surface $d=7$ cells, where $S$ has only
+        about 4 routes, gain most from shrinking.
+\end{itemize}
+
+\subsection{Depth-2 search}
+
+Depth alone helps on the small codes but hardly on the large ones. Depth-$k$
+search on the small codes (every inner action at $k=2$, the best 10 at $k=3,4$):
+
+\begin{center}\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+leaf value & $k=1$ & $k=2$ & $k=3$ & $k=4$ \\
+\midrule
+\cov & 0.219 & 0.113 & 0.081 & 0.036 \\
+\lpx & 0.064 & 0.062 & 0.061 & 0.023 \\
+$\Vdc$ (with inherited route set) & 0.078 & 0.062 & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent On the large codes, with the same pools, draws and shortlists:
+
+\begin{center}\small
+\begin{tabular}{@{}lc@{}}
+\toprule
+comparison & change in success \\
+\midrule
+depth-2 \cov{} vs \cov & $+0.004\pm0.006$ \\
+depth-2 with $T\Vdc$ vs \cov & $+0.026\pm0.007$ \\
+depth-2 with $T\Vdc$ vs depth-2 \cov & $+0.022\pm0.007$ \\
+depth-2 with $T\Vdc$ vs one-step $\Vdc$ & $+0.028\pm0.006$ \\
+depth-2 with $T\Vdc$ vs $\lpx\cdot\Vdc/U$ & $+0.026\pm0.007$ \\
+depth-2 with $T\Vdc$ vs \lpx & $+0.058\pm0.007$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The gain comes from $\Vdc$ at the leaves, not from depth: the same search
+with \cov{} at the leaves adds nothing. Re-choosing the route set one step down,
+with a certified value, is what helps, which matches slack (i) of $\Vdc$.
+Against \cov{} the policy is better in 11 cells, tied in the 3 crazy(4,6) cells
+and worse in 4; per-cell standard errors are 0.013--0.041, so none of the four
+losses is significant on its own. The largest gains over depth-2 \cov{} are on
+square(5,5) ($+0.06$, $+0.085$, $+0.02$ at $p=0.1,0.2,0.3$) and
+triangular(5,5) at $p=0.2$ ($+0.14$, an outlier; without it the mean is about
+$+0.015$); surface $d=7$ is mixed ($-0.025$, $+0.05$, $-0.025$).
+
+On the small codes the policy (0.062) only matches the one-step weighted value
+(0.061), although its values are five times closer to $\Vs$: better values do
+not automatically rank better.
+
+\subsection{Pools matter as much as values}
+
+Replenishing the pool during the run improves \cov{} by $+0.038\pm0.004$ on the
+large codes. Recombining the halves of the initial pool, with no search during
+the run, gives $+0.034\pm0.006$, a statistical tie with replenishment. First
+cells suggest recombination helps \lpx{} more than \cov.
+
+\subsection{Cost}
+
+\begin{center}\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+policy & surface $d=7$, s per trial & other large codes, s per trial \\
+\midrule
+\cov & 0.1 & 0.04 \\
+depth-2 \cov & 2 & 0.4--1 \\
+\lpx & 1.4 & 0.3 \\
+$\Vdc$ & 0.6 & -- \\
+$\lpx\cdot\Vdc/U$ & 2.1 & 0.5 \\
+depth-2 with $T\Vdc$ & 13 & 2--5 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Caveats and open points}
+
+\begin{itemize}
+  \item Exact comparisons are small-code only ($n\le10$, fixed output qubit).
+        On the large codes $\Vs$ is unknown, so the bound property of $T\Vdc$ is
+        guaranteed by construction there but not checked.
+  \item Large-code pools are samples; a value function can only be as good as
+        the pool it sees, and the pool effects ($+0.03$--$0.04$) are as large as
+        the best value-function effect.
+  \item The headline gain is an average over 18 cells; per cell most
+        differences are within noise. More draws on the four losing cells and on
+        the triangular(5,5) outlier would sharpen it.
+  \item Open: depth-2 search with $\lpx\cdot\Vdc/U$ at the leaves, which might
+        combine both gains; Lee--Brickell sampling and recombination inside
+        live replenishment; a route set chosen for few conflict qubits rather
+        than in \cov's order, to fit more routes under the conflict cap.
+\end{itemize}
+
+
+\appendix
+%======================================================================
+\section{Inclusion--exclusion in the safe phase of \texorpdfstring{$\Vdc$}{V\_dc}}\label{app:incexc}
+%======================================================================
+
+$\Vdc$ combines the safe phase with the conflict-phase DP through the
+probability that \emph{exactly} a given set of routes survives the safe phase.
+This appendix derives that probability by inclusion--exclusion from the easier
+probability that \emph{at least} those routes survive.
+
+\paragraph{Setting.} $\Vdc$ works on $m$ routes $S$. For route $i$ let $Q_i$ be
+its safe qubits, the safe part of its requirement set. The safe phase measures
+every safe qubit, and no route dies by its basis there: every route needing a
+safe qubit needs the same Pauli on it, and none anticommutes there. So after
+the safe phase route $i$ is alive exactly when no qubit of $Q_i$ is lost. Write
+$B_i$ for this event. For every $T\subseteq S$ we need
+\begin{equation}
+  \pi(T)=\Pr\Bigl[\,\bigcap_{i\in T}B_i\ \cap\bigcap_{j\in S\setminus T}\overline{B_j}\,\Bigr],
+\end{equation}
+the probability that the routes alive after the safe phase are exactly $T$.
+Here $\overline{B_j}$ is the complement of $B_j$.
+
+\paragraph{What is easy to compute.} All routes in $T$ survive the safe phase
+exactly when their combined safe qubits are all alive. Qubits are lost
+independently, so with $q=1-p$
+\begin{equation}
+  f(T)=\Pr\Bigl[\,\bigcap_{i\in T}B_i\Bigr]=q^{\,|\bigcup_{i\in T}Q_i|},\qquad f(\emptyset)=1 .
+\end{equation}
+The difficulty is the second intersection in $\pi(T)$: it asks that the other
+routes \emph{fail}, and failures of overlapping routes are not independent.
+
+\paragraph{Inclusion--exclusion over the routes outside $T$.} Start from
+``all of $T$ survive'', subtract the cases in which some other route survives
+as well, add back the cases subtracted twice, and so on:
+\begin{equation}\label{eq:incexc}
+  \pi(T)=\sum_{J\subseteq S\setminus T}(-1)^{|J|}\,f(T\cup J).
+\end{equation}
+\emph{Proof.} With $\mathbf 1_E$ the indicator of an event $E$, the
+indicator that no route outside $T$ survives expands as
+\[
+  \prod_{j\in S\setminus T}\bigl(1-\mathbf 1_{B_j}\bigr)
+  =\sum_{J\subseteq S\setminus T}(-1)^{|J|}\prod_{j\in J}\mathbf 1_{B_j}.
+\]
+Multiply by $\prod_{i\in T}\mathbf 1_{B_i}$ and take expectations. The left side
+becomes $\pi(T)$, and each term on the right becomes
+$(-1)^{|J|}\Pr[\bigcap_{i\in T\cup J}B_i]=(-1)^{|J|}f(T\cup J)$. \qed
+
+The derivation uses only the indicator expansion, not independence.
+Independence enters only through the closed form of $f$.
+
+\paragraph{The union is the case $T=\emptyset$.} For $T=\emptyset$,
+\eqref{eq:incexc} gives the probability that no route survives, so
+\[
+  1-\pi(\emptyset)=\sum_{\emptyset\ne J\subseteq S}(-1)^{|J|+1}f(J),
+\]
+the familiar inclusion--exclusion formula for the union, as in $\VIE$
+(\cref{sec:boundsU}). $\Vdc$ needs the finer information $\pi(T)$ for every
+$T$, because the conflict-phase value depends on \emph{which} routes are left,
+not only on whether any is.
+
+\paragraph{Example, $m=2$.} With routes $a$ and $b$:
+\begin{align*}
+  \pi(\{a,b\})&=f(\{a,b\})=q^{|Q_a\cup Q_b|}, &
+  \pi(\{a\})&=f(\{a\})-f(\{a,b\}),\\
+  \pi(\{b\})&=f(\{b\})-f(\{a,b\}), &
+  \pi(\emptyset)&=1-f(\{a\})-f(\{b\})+f(\{a,b\}).
+\end{align*}
+Each line reads directly as inclusion--exclusion. For instance $\pi(\{a\})$ is
+``$a$ survives'' minus ``$a$ and $b$ survive''.
+
+\paragraph{Computing it in $m\,2^m$ steps.} Evaluating \eqref{eq:incexc}
+separately for every $T$ costs $3^m$ operations. Instead, apply the factors
+$(1-\mathbf 1_{B_i})$ of the proof one route at a time. With subsets stored as
+bitmasks, start from $g=f$ and, for each route $i$ in turn and every $T$ not
+containing $i$, set
+\begin{equation}
+  g[T]\leftarrow g[T]-g[T\cup\{i\}].
+\end{equation}
+After the routes $1,\dots,i$ have been processed, $g[T]$ is the probability that
+every route in $T$ survives and none of the processed routes outside $T$ does.
+The update is one inclusion--exclusion step: ``$T$ survives, $i$ does not''
+equals ``$T$ survives'' minus ``$T$ and $i$ survive''. After all $m$ routes,
+$g=\pi$. The unions $\bigcup_{i\in T}Q_i$ for all $2^m$ subsets are built the
+same way, by doubling: the subsets containing route $i$ are those without it,
+joined with $Q_i$. Both steps together cost $O(m\,2^m)$, that is at most
+2{,}048 operations for $m\le 8$. (In the language of partially ordered sets,
+\eqref{eq:incexc} is Möbius inversion on the subsets of $S$, and the pass above
+is the standard fast subset transform.)
+
+\paragraph{Why the decomposition is exact.} With $\pi$ in hand,
+\begin{equation}
+  \Vdc=\sum_{T\subseteq S}\pi(T)\,W(T).
+\end{equation}
+The safe phase involves only safe qubits and the conflict phase only conflict
+qubits, so the loss events of the two phases are independent, and $W(T)$
+depends only on which routes survived the safe phase, not on how. Conditioning
+on the exact survivor set and averaging is therefore exact. Terms with
+$\pi(T)\approx0$ (below $10^{-15}$) are skipped, and $W(\emptyset)=0$.
+
+%======================================================================
+\section{Worked example of \texorpdfstring{$\Vdc$}{V\_dc} and \texorpdfstring{$T\Vdc$}{T V\_dc}}\label{app:vdcex}
+%======================================================================
+
+This appendix evaluates $\Vdc$ and one lookahead step $T\Vdc$ by hand on three
+routes, and compares both with the exact optimum $\Vs$. Throughout, $p=0.2$
+and $q=1-p=0.8$. Sets of routes are written $Y$, to keep $T$ for the Bellman
+operator; $\pi(Y)$ is the exact-survivor probability of \cref{app:incexc}.
+All numbers below were checked by an independent brute-force implementation
+of the definitions in \cref{sec:boundsV} and of the exact MDP.
+
+\paragraph{The routes.} Six untouched qubits $1,\dots,6$, no measurements yet,
+and three live routes $a,b,c$. Each route needs a Pauli measurement on some
+qubits and anticommutes, never measured, on others. All three also
+anticommute on the output qubit $o$, which is not part of any requirement set
+(\cref{sec:bounds}). With $g=3$ all three are g-SPF routes:
+\begin{center}\small
+\begin{tabular}{@{}cccc@{}}
+\toprule
+route & needs & anticommutes on & requirement set $R_i$ \\
+\midrule
+$a$ & $X_1,\ X_2$ & $o$ & $\{1,2\}$ \\
+$b$ & $X_2,\ Z_3$ & $o$ & $\{2,3\}$ \\
+$c$ & $Z_1,\ X_4$ & $o,5,6$ & $\{1,4,5,6\}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Route $c$ is finished once qubits $1$ and $4$ are measured, but it succeeds
+only if the never-measured qubits $5$ and $6$ are also alive.
+
+\paragraph{The exact optimum.} Backward induction over all measurement
+sequences on these routes gives $\Vs=0.8499$.
+
+\subsection*{\texorpdfstring{$\Vdc$}{V\_dc} on all three routes}
+
+\paragraph{Step 1: classify the qubits.} For $S=\{a,b,c\}$:
+\begin{itemize}
+  \item qubit $1$ is a \emph{conflict} qubit: $a$ needs $X$, $c$ needs $Z$;
+  \item qubit $2$ is \emph{safe}: $a$ and $b$ both need $X$;
+  \item qubits $3$ and $4$ are \emph{safe}: only $b$, resp.\ $c$, needs them;
+  \item qubits $5$ and $6$ are \emph{anti-only}: only $c$ touches them, and
+        it anticommutes there. They are never measured.
+\end{itemize}
+The safe qubits of the routes are $Q_a=\{2\}$, $Q_b=\{2,3\}$, $Q_c=\{4\}$.
+
+\paragraph{Step 2: the safe phase.} Measure $X_2$, $Z_3$ and $X_4$. This
+commits nothing; it only reveals losses. Route $i$ survives it exactly when
+no qubit of $Q_i$ is lost. The ``at least'' probabilities are
+$f(Y)=q^{|\bigcup_{i\in Y}Q_i|}$, and inclusion--exclusion over the routes
+outside $Y$, \eqref{eq:incexc}, gives the exact-survivor probabilities:
+\begin{center}\small
+\begin{tabular}{@{}lccl@{}}
+\toprule
+survivors $Y$ & $f(Y)$ & $\pi(Y)$ & which losses \\
+\midrule
+$\{a,b,c\}$ & $q^3$ & $q^3=0.512$ & none of $2,3,4$ lost \\
+$\{a,b\}$ & $q^2$ & $q^2-q^3=q^2p=0.128$ & only $4$ lost \\
+$\{a,c\}$ & $q^2$ & $q^2-q^3=q^2p=0.128$ & only $3$ lost \\
+$\{b,c\}$ & $q^3$ & $q^3-q^3=0$ & impossible: $b$ alive forces $a$ alive \\
+$\{a\}$ & $q$ & $q-2q^2+q^3=qp^2=0.032$ & $3$ and $4$ lost, $2$ alive \\
+$\{b\}$ & $q^2$ & $0$ & impossible \\
+$\{c\}$ & $q$ & $q-q^2=qp=0.160$ & $2$ lost, $4$ alive \\
+\bottomrule
+\end{tabular}
+\end{center}
+For instance, for $Y=\{a\}$ the routes outside are $b$ and $c$, so
+$\pi(\{a\})=f(\{a\})-f(\{a,b\})-f(\{a,c\})+f(\{a,b,c\})$: ``$a$ survives'',
+minus ``$b$ also survives'', minus ``$c$ also survives'', plus ``both also
+survive'', which was subtracted twice.
+
+\paragraph{Step 3: the conflict phase.} $W(\ell,\tau)$ plays qubit $1$
+optimally, starting from the survivors $\ell=Y$ with no conflict qubit touched
+($\tau=\emptyset$). Write $W(Y)$ for $W(Y,\emptyset)$. Measuring $X_1$ kills
+$c$ if qubit $1$ is alive, and measuring $Z_1$ kills $a$; if qubit $1$ is lost,
+both $a$ and $c$ die.
+\begin{itemize}
+  \item $b\in Y$: route $b$ uses no conflict qubit, so it is already
+        finished, and it has no anticommuting requirement. Stopping succeeds
+        with certainty, so $W(Y)=1$.
+  \item $Y=\{a\}$: measure $X_1$; it succeeds if qubit $1$ is alive:
+        $W=q=0.8$.
+  \item $Y=\{c\}$: measure $Z_1$; then $c$ is finished, and stopping succeeds
+        if qubits $5,6$ are alive: $W=q\cdot q^2=0.512$.
+  \item $Y=\{a,c\}$: the two options are
+        \[
+          X_1:\ q\cdot W(\{a\},\{1\})+p\cdot 0=q\cdot1,\qquad
+          Z_1:\ q\cdot W(\{c\},\{1\})+p\cdot 0=q\cdot q^2,
+        \]
+        where after the alive branch the survivor is finished and the stop
+        value is $1$, resp.\ $q^2$. So $W=\max(q,q^3)=0.8$: bet on $a$.
+\end{itemize}
+
+\paragraph{Step 4: combine.}
+\[
+\begin{aligned}
+  \Vdc&=\sum_{Y}\pi(Y)\,W(Y)
+       =\underbrace{0.512\cdot1}_{abc}+\underbrace{0.128\cdot1}_{ab}
+        +\underbrace{0.128\cdot0.8}_{ac}+\underbrace{0.032\cdot0.8}_{a}
+        +\underbrace{0.160\cdot0.512}_{c}\\
+      &=0.512+0.128+0.1024+0.0256+0.08192=0.8499 .
+\end{aligned}
+\]
+Here $\Vdc=\Vs$: with all routes in $S$, slacks (i) and (ii) are absent, and
+safe-first ordering (iii) costs nothing.
+
+\subsection*{\texorpdfstring{$\Vdc$}{V\_dc} with a route cap, and one lookahead step}
+
+On the large codes the conflict cap admits only a few routes
+(\cref{sec:boundsV}, slack (ii)). To see the effect, cap $S$ at $m=2$ routes.
+
+\paragraph{Which two routes.} The coverage pick starts from the lightest
+route and then maximises $\mathrm{gain}(R\mid S)=q^{|R|}\prod_{R'\in
+S}\bigl(1-q^{|R'\setminus R|}\bigr)$. Initially the gains are $q^2,q^2,q^4$, so
+$a$ is picked first (a tie with $b$, broken by order). Then
+\[
+  \mathrm{gain}(b\mid a)=q^2\bigl(1-q^{|\{1\}|}\bigr)=q^2p=0.128,\qquad
+  \mathrm{gain}(c\mid a)=q^4\bigl(1-q^{|\{2\}|}\bigr)=q^4p=0.082,
+\]
+so $S=\{a,b\}$.
+
+\paragraph{The capped value.} On $\{a,b\}$ there is no conflict: qubit $2$ is
+needed as $X$ by both, and qubits $1$ and $3$ by one route each. So $\Vdc$ is
+the exact union,
+\[
+  \Vdc(\{a,b\})=\Pr[2\text{ alive}]\cdot\Pr[1\text{ or }3\text{ alive}]
+  =q\,(1-p^2)=0.768 .
+\]
+Route $c$ is not in $S$ and gets no credit. The gap to $\Vs$ is $0.082$.
+
+\paragraph{One lookahead step.} $T\Vdc$ tries every first measurement and
+values each child by the larger of the stop value, $\Vdc$ on a fresh
+coverage pick (again capped at $2$), and $\Vdc$ on the parent's set $\{a,b\}$
+restricted to the child's live routes (\cref{sec:boundsV}). In every child
+below the fresh pick is at least as good as the inherited set.
+\begin{center}\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{qubit alive ($1-p$)} & \multicolumn{2}{c}{qubit lost ($p$)}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+action & live, pick & value & live, pick & value \\
+\midrule
+$X_1$ & $ab$; $a$ & $0.800$ & $b$; $b$ & $0.640$ \\
+$Z_1$ & $bc$; $bc$ & $0.824$ & $b$; $b$ & $0.640$ \\
+$X_2$ & $abc$; $ab$ & $0.960$ & $c$; $c$ & $0.410$ \\
+$Z_3$ & $abc$; $bc$ & $0.882$ & $ac$; $ac$ & $0.722$ \\
+$X_4$ & $abc$; $ab$ & $0.768$ & $ab$; $ab$ & $0.768$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The scores $(1-p)\,V(\text{alive child})+p\,V(\text{lost child})$ are
+$0.768$, $0.787$, $0.850$, $0.850$ and $0.768$, so
+\[
+  T\Vdc=\max\bigl\{\Vdc,\ 0.768,\ 0.787,\ 0.8499,\ 0.8499,\ 0.768\bigr\}=0.8499=\Vs .
+\]
+Take $X_2$. If qubit $2$ is alive, $a$ and $b$ still need only qubits $1$ and $3$,
+which are not shared, so the child is worth $1-p^2=0.96$. If qubit $2$ is
+lost, $a$ and $b$ die, and the fresh pick at the child is $\{c\}$, the route
+the root's $\Vdc$ had left out. That child is worth $q^4=0.4096$ (qubits
+$1,4$ measured, $5,6$ alive). So
+\[
+  0.8\cdot0.96+0.2\cdot0.4096=0.768+0.0819=0.8499 .
+\]
+The step gains the full $0.082$, and it is exactly the credit for $c$ in the
+branch where $c$ is all that is left.
+
+\paragraph{What the example shows.}
+\begin{itemize}
+  \item With all routes and one conflict qubit, $\Vdc$ is exact. Its DP bets on
+        $a$ at the conflict qubit, because $c$ also needs qubits $5$ and $6$.
+  \item A capped route set loses whatever survival comes from the routes left
+        out, here $0.082$.
+  \item One application of $T$ re-chooses the route set in every child. After a
+        loss the fresh pick switches to the route that was left out, which
+        recovers the lost credit, as in the checks of \cref{sec:boundsV}.
+  \item Every value above is the success probability of an explicit policy,
+        so $\Vdc\le\Vs$ and $T\Vdc\le\Vs$ hold by construction, not only in
+        this example.
+\end{itemize}
+
+\end{document}

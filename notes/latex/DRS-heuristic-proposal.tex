@@ -1,0 +1,272 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{mdframed}
+
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\Pfam}{\mathcal{P}}
+\newcommand{\Lset}{\mathcal{L}}
+\newcommand{\Fset}{\mathcal{F}}
+\newcommand{\res}{R}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\Aut}{\operatorname{Aut}}
+\newcommand{\Qsupp}{\mathcal{Q}}
+
+\title{\textbf{Disjoint-Residual Survival (DRS)}\\[0.3em]
+\large An online measurement-ordering heuristic for graph-code decoding\\ under unheralded loss with adaptive output selection}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.2em}
+
+\begin{abstract}
+\noindent We propose \textbf{Disjoint-Residual Survival} (DRS), an online policy for choosing the order and basis of single-qubit measurements when decoding a graph code under unheralded qubit loss, in the setting where the teleportation output qubit is selected adaptively. DRS replaces the frequency-counting score used by existing heuristics with a second-order Bonferroni estimate of the survival probability of the whole surviving family of measurement patterns. This correction is exactly the leading term of the weight-enumerator union bound, and it penalises near-duplicate patterns that contribute multiplicity but no redundancy. Output commitment --- the decision to spend a qubit on the non-Pauli $A(\theta)$ measurement --- is folded into the same argmax rather than handled separately. We give a subthreshold specialisation in which the score reduces to a minimum-hitting-set computation on the residual hypergraph, show that this quantity is precisely the onset weight $w_0$ of the policy's failure spectrum, and set out an evaluation protocol with three independent correctness checks that require no decision-tree construction at the sizes of interest.
+\end{abstract}
+
+\section{Setting and notation}
+
+We work in the progenitor-graph picture. A graph code on $n$ code qubits encodes one logical qubit; a logical measurement in an arbitrary basis $A(\theta)$ is achieved by teleporting the encoded state onto an \emph{output} qubit that has been successfully measured in $A(\theta)$, with the remaining qubits measured in Pauli bases so as to realise a pair of logical operators satisfying the stabilizer pathfinding conditions (SPC): the pair anticommutes on the output and commutes qubitwise everywhere else.
+
+Loss is \emph{unheralded}: a qubit's loss is discovered only when its measurement is attempted. Each qubit survives independently with transmission $\eta = 1-\ell$.
+
+\paragraph{Decoder state.} After $t$ steps the history $h_t$ records, for each attempted qubit, its basis and whether it survived. Write $\mathcal{M}_t$ for the set of successfully measured qubits, $\Lambda_t$ for the lost set, and $\Theta_t$ for the untouched set. The decoder-relevant state is the surviving family
+\[
+\Pfam_t \;=\; \bigl\{\, \pi = (\bar L_\pi, \bar K_\pi, o_\pi) \;:\; \pi \text{ still realisable given } h_t \,\bigr\},
+\]
+where $o_\pi$ is the output qubit at which the pair anticommutes. A pair dies when a qubit in its support is lost, or when a qubit in its support has already been measured in a conflicting basis.
+
+\paragraph{Residuals.} For $\pi \in \Pfam_t$ define the \emph{residual}
+\[
+\res(\pi) \;=\; \bigl(\Qsupp(\pi) \setminus \mathcal{M}_t\bigr),
+\]
+the set of qubits still requiring a successful measurement before $\pi$ completes. This includes $o_\pi$ if its $A(\theta)$ test has not yet been performed. Pursued in isolation, $\pi$ succeeds with probability
+\begin{equation}
+s(\pi) \;=\; \eta^{|\res(\pi)|}.
+\label{eq:spair}
+\end{equation}
+
+\paragraph{Goal.} Minimise the logical loss $\bar\ell(\pi\text{-policy})$, or equivalently maximise the probability that \emph{some} surviving pair is completed before the family empties.
+
+\section{What is wrong with frequency scoring}
+
+The two heuristics in the literature are:
+
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+\item \textbf{Max-tolerance}: measure the single-qubit Pauli that occurs most often among the minimum-weight surviving patterns.
+\item \textbf{Lowest-weight-first}: pick a minimum-weight surviving operator and measure a qubit from its support.
+\end{itemize}
+
+Both are greedy proxies for different things --- the first for optionality, the second for progress --- and neither models the interaction between them.
+
+The specific defect of max-tolerance is that \emph{frequency counts multiplicity, not redundancy}. Ten patterns differing in a single qubit cast ten votes but provide almost no protection against loss, because a single loss event in their shared support kills all ten. Three patterns with pairwise-disjoint residuals cast three votes but tolerate two independent losses. What one wants to score is the survival probability of the \emph{union} of events $\{\pi \text{ completes}\}$, and that is not a linear functional of the family.
+
+Exact evaluation of
+\(
+V(\Pfam) = \Pr\bigl[\bigcup_{\pi} \{\pi \text{ completes}\}\bigr]
+\)
+requires inclusion--exclusion over $2^{|\Pfam|}$ terms. The first-order truncation
+\(\sum_\pi s(\pi)\)
+is the union bound, and it is \emph{exactly the frequency score in disguise}, weighted by residual size. Max-tolerance therefore sits at first order of a series whose second order contains all the structure we care about.
+
+\section{The DRS score}
+
+\subsection{Second-order survival estimate}
+
+\begin{definition}[Bonferroni survival score]
+For a family $\Pfam$ of surviving pairs with residuals $\res(\pi)$,
+\begin{equation}
+V_2(\Pfam) \;=\; \sum_{\pi \in \Pfam} \eta^{|\res(\pi)|} \;-\; \sum_{\{\pi,\pi'\} \subset \Pfam} \eta^{\,\lvert \res(\pi)\,\cup\,\res(\pi')\rvert}.
+\label{eq:v2}
+\end{equation}
+\end{definition}
+
+Three properties make this the right object.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=3pt]
+\item \textbf{It is a valid lower bound.} By the Bonferroni inequalities, $V_2(\Pfam) \le V(\Pfam)$, with the even-order truncation giving the complementary upper bound. Scores are therefore conservative rather than optimistic, which matters because an optimistic score encourages the policy to over-value crowded families.
+
+\item \textbf{It penalises near-duplicates automatically.} If $\res(\pi) \approx \res(\pi')$ then $\eta^{|\res(\pi) \cup \res(\pi')|} \approx \eta^{|\res(\pi)|}$ and the pair's joint contribution to \eqref{eq:v2} nearly cancels. If the residuals are disjoint, the correction is $\eta^{|\res(\pi)|+|\res(\pi')|}$, which is negligible at small $\ell$, and both pairs contribute in full. This is precisely the discrimination that frequency scoring lacks.
+
+\item \textbf{It is the weight-enumerator union bound.} Under erasure, a configuration fails iff it hits every residual. The number of weight-$w$ failing configurations is bounded by a sum over logicals of $\binom{N-|\ell|}{w-|\ell|}$, with the overcounting correction coming from configurations enclosing several logicals. Equation \eqref{eq:v2} is that bound and its first correction, evaluated in the probability rather than the counting variable.
+\end{enumerate}
+
+\subsection{One-step lookahead}
+
+Let $a$ denote a candidate action. Two kinds exist:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+\item \textbf{Pauli action} $a = (i, P)$: measure untouched qubit $i \in \Theta_t$ in Pauli basis $P \in \{X,Y,Z\}$.
+\item \textbf{Commit action} $a = \mathrm{test}(o)$: measure untouched qubit $o$ in the physical basis $A(\theta)$, testing it as output.
+\end{itemize}
+
+Write $\Pfam|_{a\checkmark}$ for the family surviving if $a$'s qubit is present, and $\Pfam|_{a\times}$ for the family surviving if it is lost. DRS selects
+\begin{equation}
+a^\star \;=\; \arg\max_{a} \; U(a), \qquad
+U(a) \;=\; \eta\, V_2\bigl(\Pfam|_{a\checkmark}\bigr) \;+\; \ell\, V_2\bigl(\Pfam|_{a\times}\bigr).
+\label{eq:argmax}
+\end{equation}
+
+Two remarks on the structure of \eqref{eq:argmax}.
+
+\begin{remark}
+The loss branch depends only on the qubit, not the basis: a lost qubit kills every pair with support on it regardless of what basis was attempted. Hence basis selection is decided entirely by the success branch, while qubit selection weighs both. This halves the work in practice.
+\end{remark}
+
+\begin{remark}[Suicide avoidance is automatic]
+If an action empties the family on the success branch, $V_2(\Pfam|_{a\checkmark}) = 0$ and $U(a)$ collapses to the loss term. Any alternative action that preserves even one pair strictly dominates it. The depth-one safety filter therefore requires no separate implementation --- it is implied by \eqref{eq:argmax}.
+\end{remark}
+
+\subsection{Output commitment inside the same argmax}
+
+The commit decision is the feature with no analogue in the fixed-output or Pauli-measurement settings, and it is where we expect existing heuristics to lose the most. An $A(\theta)$ outcome is not a Pauli outcome: it cannot be recycled into a pattern targeting a different output. Testing $o$ therefore consumes a qubit that was simultaneously a Pauli resource for every other candidate output.
+
+Partition the family by output: $\Pfam_o = \{\pi : o_\pi = o\}$, and let $\Pfam^{\neg o} = \{\pi : o \notin \Qsupp(\pi)\}$ be the pairs untouched by $o$. Then
+\begin{equation}
+\Pfam|_{\mathrm{test}(o)\checkmark} \;=\; \Pfam^{\neg o} \,\cup\, \Pfam_o^{\text{live}},
+\qquad
+\Pfam|_{\mathrm{test}(o)\times} \;=\; \Pfam^{\neg o},
+\label{eq:commit}
+\end{equation}
+where $\Pfam_o^{\text{live}}$ denotes the pairs of $\Pfam_o$ with their output requirement discharged. Substituting \eqref{eq:commit} into \eqref{eq:argmax} places commit actions and Pauli actions on a common scale with no extra machinery and no tuned threshold. The tradeoff is captured correctly: committing promotes $\Pfam_o$ but destroys every pair needing a Pauli on $o$, and the score sees both effects.
+
+\section{Subthreshold specialisation: the residual hypergraph}
+
+At small $\ell$, ranking by \eqref{eq:argmax} is dominated by the leading power of $\ell$ in the failure probability, and the score can be replaced by an exact combinatorial criterion that is both cheaper and sharper.
+
+\begin{definition}[Residual hypergraph]
+Let $H(\Pfam) = (\Theta_t, \{\res(\pi)\}_{\pi \in \Pfam})$ be the hypergraph whose vertices are the untouched qubits and whose hyperedges are the residuals.
+\end{definition}
+
+A loss configuration causes failure precisely when it is a \emph{transversal} (hitting set) of $H(\Pfam)$ --- it must intersect every residual, since any residual it misses can still be completed.
+
+\begin{proposition}
+Let $\tau(\Pfam)$ be the minimum transversal size of $H(\Pfam)$, and $N_\tau(\Pfam)$ the number of minimum transversals. Then the failure probability of the family, pursued optimally from this state, satisfies
+\[
+1 - V(\Pfam) \;=\; N_\tau(\Pfam)\,\ell^{\,\tau(\Pfam)} \,+\, O\!\left(\ell^{\,\tau(\Pfam)+1}\right).
+\]
+\end{proposition}
+
+This identifies the two leading enumerator features directly:
+\[
+\boxed{\;\tau(\Pfam_0) \;=\; w_0(\text{policy}), \qquad N_\tau(\Pfam_0) \;=\; \bigl|\Fset_\pi(w_0)\bigr| \;}
+\]
+the onset weight and the onset multiplicity of the policy's failure spectrum. DRS in subthreshold mode therefore selects
+\begin{equation}
+a^\star \;=\; \operatorname*{lexmax}_a \;\Bigl(\, \tau\bigl(\Pfam|_{a\checkmark}\bigr),\; -N_\tau\bigl(\Pfam|_{a\checkmark}\bigr) \,\Bigr),
+\label{eq:lex}
+\end{equation}
+breaking remaining ties by $\tau(\Pfam|_{a\times})$.
+
+Minimum transversal is NP-hard in general, but the instances here are small: residuals are capped at $w_{\min}+k$ qubits and the family is truncated. For speed, the LP relaxation of the covering problem gives a poly-time lower bound on $\tau$ that is usually tight on these instances and is itself a usable score; exact solves can be reserved for ties.
+
+\begin{remark}
+Criterion \eqref{eq:lex} is $\ell$-independent. This is the correct structure: the subthreshold-optimal ordering does not depend on the loss rate, whereas the near-break-even optimum does. The two modes should be reported as separate policies, exactly as optimised graph codes differ between the $\ell \approx 1\%$ and $\ell \approx 30\%$ regimes.
+\end{remark}
+
+\section{Family maintenance}
+
+\subsection{Truncation and lazy regeneration}
+
+The family cannot be stored in full: even modest graphs admit thousands of valid patterns. DRS holds only pairs built from non-trivial stabilizers with logical-operator weight $\le w_{\min} + k$, with $k = 1$ initially. Evidence from the fixed-output setting suggests $k=1$ captures nearly all useful loss tolerance --- but that is a statement about the \emph{initial} state. After several losses the low-weight operators die and the needed survivors are among those discarded.
+
+\medskip
+\begin{mdframed}[backgroundcolor=black!3,linewidth=0.4pt]
+\textbf{Regeneration trigger.} Maintain the family until either
+\[
+V_2(\Pfam_t) < \theta_{\mathrm{regen}}
+\qquad\text{or}\qquad
+\tau(\Pfam_t) \le \tau_{\min},
+\]
+then re-run the pathfinding search conditioned on $(\mathcal{M}_t, \Lambda_t)$ at cap $k \to k+1$, within a fixed per-step budget.
+\end{mdframed}
+\medskip
+
+The trigger is itself an object of study, not a constant to be hardcoded. Regenerating too eagerly forfeits the speed advantage over tree construction; too late, and the policy has already made a committing measurement that forecloses the operators it is about to rediscover. We recommend instrumenting the trigger and reporting its sensitivity.
+
+\subsection{Symmetry}
+
+Three uses, with different guarantees.
+
+\textbf{Exact, colour-preserving.} The relevant group at time $t$ is not $\Aut(G)$ but the subgroup fixing the history. Colour each vertex by (status, basis if measured, output-viability) and take the colour-preserving automorphism group; \texttt{nauty} handles this instantly at $n \sim 30$. Symmetry pays enormously at the opening --- on a vertex-transitive graph every first move is equivalent --- and decays fast. Budget for it as an opening-book accelerator, not a uniform speedup.
+
+\textbf{Orbit generation for regeneration.} This is the best structural fit. When the family thins, find one valid SPC pair by search and generate its entire orbit under the current colour-preserving group at the cost of permutations rather than searches. Since regeneration is the latency bottleneck, this is where the saving lands.
+
+\textbf{Verified partial symmetries.} Losses destroy exact automorphisms quickly. Permutations that \emph{nearly} fix the history can still be used to propose candidate pairs; checking whether a proposal satisfies the SPC and avoids $\Lambda_t$ is cheap. Unverified extras cost time, never correctness, so one can be aggressive here.
+
+\textbf{Canonical tie-breaking.} Ties in \eqref{eq:argmax} should be broken by canonical label, not list order. This removes an avoidable source of local-Clifford asymmetry in the policy and makes the diagnostic in \S\ref{sec:eval} meaningful.
+
+\section{Complexity}
+
+Per decision step: $|\Pfam|$ pairs, $O(n)$ candidate actions, and $V_2$ costing $O(|\Pfam|^2)$ set-union operations. With bitset residuals and incremental maintenance of the pairwise union table under single-qubit filtering, the dominant cost is $O(n \cdot |\Pfam|^2 / 64)$ word operations per step, falling as the family shrinks. For truncated families of a few hundred pairs this fits comfortably inside a feed-forward window at $n \lesssim 30$.
+
+The policy has anytime structure: \eqref{eq:argmax} evaluated on a subsampled pair set returns a valid action immediately and refines monotonically as more pairs are included. If latency binds, subsample; if it does not, use the full family.
+
+\section{Evaluation protocol}\label{sec:eval}
+
+We propose four checks, three of which require no ground truth.
+
+\paragraph{(i) Exact optimum at $n \le 8$.} Backward induction over the decision tree, memoised on canonicalised surviving families, gives the true optimal policy and exact $\bar\ell(\ell)$. This is ground truth for the ablation ladder below, and is the only place a tree is built.
+
+\paragraph{(ii) Heralded bound as a free upper bound.} Giving the decoder advance knowledge of the loss set is exactly the heralded problem, for which optimal patterns are already computable. By Jensen, $\mathbb{E}[\max] \ge \max \mathbb{E}$, so the heralded curve upper-bounds \emph{any} unheralded policy at any $n$. Where the DRS curve nearly meets it, no further work on ordering is warranted.
+
+\paragraph{(iii) Local-Clifford invariance as a suboptimality meter.} Optimal loss tolerance is invariant under local complementation; a heuristic policy generally is not. Running DRS on several LC-equivalent representatives of one code and measuring the spread in $\bar\ell$ isolates policy suboptimality from code quality --- with no tree, no bound, and no ground truth. This is the main quality metric in the scaling regime. For Pauli measurements, compare basis-averaged or worst-case rates, since LC permutes the Pauli types.
+
+\paragraph{(iv) Failure-spectrum reporting.} Estimate $f_\pi(w)$, the fraction of weight-$w$ loss configurations on which DRS fails, by fixed-weight sampling with orbit-reduced enumeration where feasible. Fit the five-parameter failure-spectrum ansatz and report
+\[
+\bigl(w_0(\pi),\; |\Fset_\pi(w_0)|\bigr)
+\quad\text{against}\quad
+\bigl(\lceil D/2 \rceil,\; |\Fset(\lceil D/2\rceil)|\bigr),
+\]
+the optimal-decoder values obtained by enumerating minimum-weight logicals and their restrictions. The gap in the first coordinate is lost effective distance; the gap in the second is lost multiplicity. Plain Monte Carlo will not resolve policies at $\ell \sim 1\%$ and should not be used for this comparison.
+
+\section{Ablation ladder}
+
+Each rung is a single change, so that any gain is attributable.
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Rung} & \textbf{Policy} & \textbf{Isolates} & \textbf{Cost/step} \\
+\midrule
+0 & Max-tolerance (frequency) & baseline & $O(n|\Pfam|)$ \\
+1 & + canonical tie-break & LC-asymmetry artefacts & $+$ \texttt{nauty} \\
+2 & + one-step lookahead, $V_1$ score & lookahead alone & $O(n|\Pfam|)$ \\
+3 & + second-order correction $V_2$ & disjointness discrimination & $O(n|\Pfam|^2)$ \\
+4 & + unified commit action & output-commitment modelling & unchanged \\
+5 & + lazy regeneration & truncation recovery & bursty \\
+6 & subthreshold mode \eqref{eq:lex} & $\ell\to0$ exactness & LP solve \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{A control worth running first.} For \emph{logical Pauli} measurements there is no output qubit and no commitment: success requires only that the induced logical set stay non-empty. If optimal $\approx$ greedy for Pauli but not for $A(\theta)$, the headroom is attributable to the commit decision rather than to ordering per se --- which would justify concentrating effort on rung 4 and largely vindicate existing heuristics elsewhere.
+
+\section{Falsifiable predictions}
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=3pt]
+\item Rung 3 improves on rung 2 most on graphs whose minimum-weight patterns share large common prefixes and diverge late. On graphs where minimum-weight residuals are already near-disjoint, $V_2 \approx V_1$ and the gain vanishes.
+\item Rung 4 produces the single largest gain of the ladder for $A(\theta)$ measurements, and exactly zero gain for Pauli measurements.
+\item The LC-spread diagnostic (iii) shrinks monotonically along the ladder. If it does not, the added machinery is fitting noise.
+\item DRS raises $w_0(\pi)$ --- not merely $|\Fset_\pi(w_0)|$ --- on at least some codes. A policy that improves only the multiplicity is doing optionality bookkeeping; one that improves the onset weight has found genuine structure.
+\end{enumerate}
+
+\section{Known limitations}
+
+\textbf{Bounds are relative to the truncated action space.} All upper bounds, including the heralded bound, apply to the optimum \emph{within} the retained operator set. With a weight cap $w_{\min}+k$, claims of near-optimality are claims about the restricted problem, not the information-theoretic optimum. Report the two separately.
+
+\textbf{Greedy remains greedy.} One-step lookahead on a lower-bound surrogate has no approximation guarantee. If the objective turns out to be adaptively submodular, greedy would inherit a $(1-1/e)$ guarantee and a corresponding $\mathrm{OPT} \le \mathrm{DRS}/(1-1/e)$ bound computable from the policy's own performance. We doubt exact adaptive submodularity holds, because the basis-conflict structure is not monotone in the required sense, but the check is cheap on small graphs and either outcome is informative.
+
+\textbf{Feed-forward depth.} Because the output measurement is non-Clifford and precedes teleportation, $\theta$ may need to depend on the accumulated Pauli frame. Orderings requiring many frame-dependent basis adjustments may be infeasible on hardware even when information-theoretically preferable. If this binds, constrain the policy class to bounded adaptive depth and re-run the ladder.
+
+\textbf{Errors are out of scope.} For arbitrary-basis logical measurements the logical \emph{error} rate is floored at the physical rate on the output qubit. Adaptive output selection buys a great deal against loss and essentially nothing against depolarising error, so a joint objective will be dominated by whichever channel is worse. DRS targets loss only.
+
+\end{document}

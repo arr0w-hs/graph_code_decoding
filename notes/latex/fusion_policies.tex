@@ -1,0 +1,649 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\F}{\mathbb{F}_2}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\R}{\mathcal{R}}
+\newcommand{\Vs}{V^{*}}
+\newcommand{\Ws}{W^{*}}
+\newcommand{\Vdc}{V_{\mathrm{dc}}}
+\newcommand{\lpx}{\ensuremath{\mathrm{lpx}}}
+\newcommand{\supp}{\operatorname{supp}}
+\newcommand{\ps}{p_{\mathrm s}}
+\newcommand{\pf}{p_{\mathrm f}}
+\newcommand{\pl}{p_{\mathrm l}}
+
+\setlist{itemsep=2pt,topsep=4pt}
+
+\title{Logical routes for adaptive encoded fusion:\\ decision problem, bounds and policies}
+\author{}
+\date{8 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A logical fusion between two graph codes is a sequence of decisions: which
+pair of code qubits to fuse next, in which basis a failed fusion measures its
+photons, and, once a fusion has succeeded, which qubit to measure in which
+Pauli basis. This note carries the route picture of the unheralded-SPF work
+over to this problem, in the setting of Bell, Pettersson and Paesani
+(BPP; PRX Quantum 4, 020328, 2023): concatenated resource states, two identical
+single-logical codes, unboosted fusion with $\pf=1/2$, and loss revealed only
+by measurement. \Cref{sec:setting,sec:routes} state the protocol and show why
+routes must anticommute only on the fused qubit. \Cref{sec:mdp} sets up the
+finite-horizon MDP and its Bellman equations and proves that it is not a POMDP.
+\Cref{sec:bounds} gives the value functions: the single-code values of the
+earlier note for the Pauli phase, and a certified ordered bound for the fusion
+phase. \Cref{sec:results} reports the results. The exact optimum within BPP's
+protocol raises the success probability of their best $n=10$ code from $0.859$
+to $0.903$ at 10\% loss; a policy built on $\Vdc$ with a two-step fusion
+lookahead reaches $0.900$ and is never below BPP's decoder. Two structural
+results simplify the problem: fusing before any single-qubit measurement is
+optimal, and fusing qubit $t$ of one code with qubit $t$ of the other is
+optimal.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Setting}\label{sec:setting}
+%======================================================================
+
+\subsection{Concatenated resource states and logical fusion}
+
+In a concatenated construction every qubit of a resource state (a repeater
+graph state, or an FBQC resource state) is replaced by a graph code that
+encodes it. A \emph{graph code} is given by a progenitor graph with one input
+node $0$ and $n$ code qubits $1,\dots,n$; the code is the stabiliser code on
+the code qubits obtained by teleporting the input into them. Its stabiliser
+generators are the rows of $S\in\F^{(n-1)\times 2n}$, and $x_0,z_0$ represent
+a logical $\bar X$ and $\bar Z$.
+
+Joining two resource states requires a \emph{logical fusion}: a measurement of
+$\bar X_A\bar X_B$ and $\bar Z_A\bar Z_B$ on the logical qubits of two codes
+$A$ and $B$. Because the construction is concatenated, every logical fusion
+involves its own two codes and nothing else, and the fusions of a network are
+independent. It therefore suffices to study one logical fusion between two
+codes. As in BPP the two codes are identical, and the objective is
+\begin{equation}
+  p_{\mathrm{succ}}=\Pr\bigl[\bar X_A\bar X_B \text{ and } \bar Z_A\bar Z_B \text{ are both obtained}\bigr].
+\end{equation}
+The FBQC objective, in which a logical fusion that returns only one of the two
+parities is still useful, is left open (\cref{sec:open}).
+
+\subsection{Physical fusion}
+
+A physical fusion of qubit $t_A$ of code $A$ with qubit $t_B$ of code $B$ is a
+linear-optics Bell measurement with success probability $1-\pf$, $\pf=1/2$
+without boosting. Each photon is transmitted with probability $\eta=1-p$. The
+three outcomes are
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+outcome & probability & effect \\
+\midrule
+success & $\ps=\eta^2(1-\pf)$ & $X_tX_t$ and $Z_tZ_t$ measured \\
+failure & $\pf\,\eta^2$ & each photon measured individually in a basis $b$ \\
+loss & $\pl=1-\eta^2$ & no information; $t$ is gone in both codes \\
+\bottomrule
+\end{tabular}
+\end{center}
+The failure basis $b\in\{X,Y,Z\}$ is set by local rotations before the
+fusion. BPP's text says that a failure recovers one of the two parities; their
+decoder (\texttt{AdaptiveFailureBasisFusionDecoder} in LTdecode) instead
+records single-qubit measurements of both photons, which is what type-II
+fusion does and contains the parity. We follow the decoder.
+
+\begin{proposition}\label{prop:axis}
+If the success outcome must be the Bell measurement $\{X_tX_t,Z_tZ_t\}$, then
+a failed fusion measures both photons along the same Pauli axis.
+\end{proposition}
+
+\begin{proof}
+With rotations $U$ on photon $A$ and $V$ on photon $B$ before a fixed fusion
+circuit, success measures $U^\dagger XU\otimes V^\dagger XV$ and
+$U^\dagger ZU\otimes V^\dagger ZV$, and failure measures $U^\dagger ZU$ and
+$V^\dagger ZV$ separately. The group generated by $X\otimes X$ and $Z\otimes Z$
+has the non-identity elements $X\otimes X$, $Y\otimes Y$ and $Z\otimes Z$ (up
+to sign), all of the form $Q\otimes Q$. A product operator $A'\otimes B'$
+equals $\pm Q\otimes Q$ only if $A'=cQ$ and $B'=\pm c^{-1}Q$. Applied to the
+second success operator, $U^\dagger ZU$ and $V^\dagger ZV$ are both
+proportional to the same $Q$, which is what failure measures.
+\end{proof}
+
+Different bases on the two photons are possible only with a rotated success
+frame, for instance $\{X\otimes Z, Z\otimes X\}$. A repeater can track such a
+frame; an FBQC fusion network, which needs specific parities, cannot. We keep
+the same basis on both photons throughout.
+
+\subsection{Loss model}
+
+Every photon is lost independently with probability $p$. A loss is never
+announced in advance: it is revealed only when the photon is used, by a fusion
+attempt returning too few photons or by a single-qubit measurement returning
+no outcome. This is the unheralded model of the earlier note. A lost fusion
+does not reveal which of the two photons was lost; this does not matter,
+because the surviving photon has been detected after the beam splitter and
+carries no usable single-qubit information, so $t$ is gone in both codes
+either way.
+
+%======================================================================
+\section{Routes for fusion}\label{sec:routes}
+%======================================================================
+
+\subsection{Fusion routes}
+
+\begin{definition}
+A \emph{fusion route} with output $t$ is a logical pair
+\[
+  x=x_0+aS,\qquad z=z_0+bS,\qquad a,b\in\F^{n-1},
+\]
+whose anticommutation set is exactly $\{t\}$. Off $t$ the two halves commute
+qubitwise, so the route prescribes a single basis $P_q$ on every other qubit
+of its support. Its \emph{requirement set} is $\supp(x,z)\setminus\{t\}$.
+\end{definition}
+
+These are the pairs of the stabiliser pathfinding conditions (SPC) used by BPP.
+In the language of the earlier note they are g-SPF routes with $g=1$ and a
+fixed output qubit; the output is not measured but fused.
+
+\paragraph{Why the rest of the route must be measured.} Write $x=X_t\otimes P$
+and $z=Z_t\otimes Q$, where $P$ and $Q$ act on the other qubits and agree
+wherever both act (up to a route-dependent frame at $t$, see
+\cref{sec:open}). Then
+\begin{equation}
+  \bar X_A\bar X_B=(X_tX_t)\cdot P_AP_B,\qquad
+  \bar Z_A\bar Z_B=(Z_tZ_t)\cdot Q_AQ_B .
+\end{equation}
+The fusion supplies the first factor of each; measuring every qubit of the
+requirement set in its basis supplies $P_A,Q_A,P_B,Q_B$ at once. Without the
+rest of the route the parities are not determined: a code that tolerates the
+loss of any single qubit carries no logical information on one qubit, so the
+fusion outcome alone is uniformly random. The anticommutation condition is
+forced by this factorisation: each other qubit is measured in one basis, which
+must serve both halves, so the halves must commute qubitwise there; they
+anticommute overall, so they anticommute exactly on $t$.
+
+\paragraph{Localisation comes after the fusion.} Measuring the requirement
+set teleports the logical onto $t$; since measurements on different qubits
+commute, it does not matter whether this happens before or after the fusion.
+Doing it before costs everything that makes encoded fusion useful:
+
+\begin{proposition}
+A protocol that localises the logical of each code onto one qubit and then
+fuses those two qubits has $p_{\mathrm{succ}}\le 1-\pf=1/2$.
+\end{proposition}
+
+\begin{proof}
+After localisation there is a single fusion attempt. A failure measures both
+logicals in a single-qubit basis and destroys the encoded information, so no
+second attempt is possible; a success occurs with probability at most
+$\ps\le 1-\pf$.
+\end{proof}
+
+Fusing first and localising afterwards keeps $n$ candidate outputs, and a
+failed attempt measures only one qubit, in a chosen basis that can be part of a
+route. This is why BPP's codes exceed 50\%.
+
+\subsection{No accidental logical measurement}
+
+A route is \emph{alive} if it is compatible with everything done so far: on a
+measured qubit it carries the identity or the measured basis, and it does not
+touch a lost qubit. A loss counts as a measurement in an unknown basis.
+
+\begin{proposition}\label{prop:safe}
+As long as some route is alive, the measurements made so far reveal nothing
+about the logical state except the intended parities.
+\end{proposition}
+
+\begin{proof}
+Let $G$ be the group generated by the single-qubit measurements on code $A$
+and let $(x,z)$ be alive. Compatibility is qubitwise, so every element of $G$
+commutes with $x$ and $z$. If $G$ times the stabiliser contained a logical
+$L=gs$, then $L$ would commute with $x$ and $z$, hence be trivial. Products
+involving the fusion have the form $(P_t\otimes P_t)\,g_Ag_B$ with
+$P_t\in\{X,Y,Z\}$; for such a product to be a logical of $A$ alone, its $B$
+part $P_tg_B$ would have to be a stabiliser of $B$. But $P_t$ anticommutes
+with $X$ or $Z$ at $t$, while $g_B$ commutes with $x_B$ and $z_B$, so $P_tg_B$
+anticommutes with $x_B$ or $z_B$ and is not a stabiliser.
+\end{proof}
+
+A policy may therefore sacrifice routes, which is its adaptivity, but never all
+of them. The anticommutation set must be exactly $\{t\}$: if $x$ and $z$ also
+anticommuted on some $q\ne t$, every basis at $q$ would commute with at most
+one half, and measuring $q$ could reveal logical information. The complete
+operator table of a small code also contains such pairs; trusting them makes
+the solver report $p_{\mathrm{succ}}=1$, so they must be filtered out.
+
+\subsection{Route tables}
+
+For $n\le10$ the routes are enumerated completely, $4^{n-1}$ pairs per code,
+and split by output. Every qubit $q$ then gets three bitmasks over the routes of
+output $t$: the routes compatible with $P$ at $q$, the routes that do not
+touch $q$, and the routes that need nothing at $q$. Measuring, losing or
+failing a fusion on $q$ is a bitwise AND on the live set of every output. For
+the pentagon every output has 12 routes.
+
+%======================================================================
+\section{The decision problem}\label{sec:mdp}
+%======================================================================
+
+\subsection{State, actions and transitions}
+
+\begin{itemize}
+  \item \emph{Fusion phase.} The state is the common history of both codes:
+        which qubits were attempted, and for each whether it was lost or
+        measured in basis $b$. Both codes have the same history, because every
+        fusion acts on both. The actions are $\mathrm{fuse}(t,b)$ for an
+        unused $t$. Success ends the phase with output $t$, loss removes $t$,
+        failure measures $t$ in $b$ in both codes.
+  \item \emph{Pauli phase.} After a success at $t$ the codes continue
+        independently. The state of a code is its live route set for output
+        $t$ and its measured qubits; the actions are $(q,P)$ for a qubit some
+        live route needs; the measurement succeeds with probability $\eta$.
+\end{itemize}
+The compressed state used by the solvers is the tuple of live route sets of
+all outputs, the set of measured qubits and the set of used outputs.
+
+\paragraph{An MDP, not a POMDP.} Each action reveals the status of the photons
+it uses and nothing else, and losses are independent, so the posterior on every
+untouched photon is still Bernoulli$(p)$. Measurement and fusion outcomes only
+fix the Pauli frame; they never change which routes are alive. The history
+of attempts and losses is therefore a sufficient statistic, and the problem is a
+fully observed MDP, as in the single-code case.
+
+\subsection{Horizon}
+
+Every action uses up qubits for good. If the $k$-th fusion attempt succeeds,
+$k$ qubits of each code have been used and $n-k$ remain for the Pauli phase,
+so an episode has at most $k+2(n-k)=2n-k\le 2n-1$ steps. The bound is
+attained, even by the optimal policy:
+\begin{center}\small
+\begin{tabular}{@{}ccccc@{}}
+\toprule
+& & \multicolumn{2}{c}{longest episode} & longest Pauli\\
+\cmidrule(lr){3-4}
+$n$ & $2n-1$ & any useful policy & optimal (10\%) & phase per code\\
+\midrule
+4 & 7 & 7 & 7 & 3 \\
+5 & 9 & 9 & 9 & 4 \\
+6 & 11 & 11 & 11 & 5 \\
+7 & 13 & 13 & 13 & 6 \\
+8 & 15 & 15 & 15 & 7 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The longest branch has the first fusion succeed and then forces every
+remaining qubit of both codes to be tried. With the two codes measured in
+parallel the horizon in rounds is $n$. The episode length is a random stopping
+time bounded by the horizon, and the stage is a function of the state, so one
+Markov decision rule $d(s)$ describes a policy completely.
+
+\subsection{Value functions and Bellman equations}
+
+For output $t$ and a single code, $V_t(s)$ is the optimal probability of
+completing a live route:
+\begin{equation}
+  V_t(s)=\begin{cases}
+  1 & \text{a live route is fully measured},\\
+  0 & \text{no live route},\\
+  \max_{q,P}\bigl[\eta\,V_t(s+P_q)+p\,V_t(s+q\text{ lost})\bigr] & \text{otherwise.}
+  \end{cases}
+\end{equation}
+After a success the codes are independent and both must finish, so the joint
+value is the product $V_t(H_A)V_t(H_B)=V_t(H)^2$. The fusion phase has
+\begin{equation}\label{eq:W}
+\begin{aligned}
+  \Ws(H)&=\max_{t,b}\ Q^*(H,t,b),\\
+  Q^*(H,t,b)&=\ps V_t(H)^2+\pl\,\Ws(H+t\text{ lost})\\
+  &\quad+\pf\eta^2\,\Ws(H+t\text{ meas.\ }b),
+\end{aligned}
+\end{equation}
+with $\pf\eta^2$ the failure probability, and $p_{\mathrm{succ}}^*=\Ws(\emptyset)$.
+$\Ws$ and $V_t$ are state-value functions; $Q^*$ is the action-value function,
+and the optimal decision rule is $d^*(H)=\arg\max Q^*(H,\cdot)$. The basis $b$
+enters only the failure branch, so maximising over $b$ inside that branch gives
+the same value as choosing $(t,b)$ beforehand, as the physics requires.
+Backward induction on \eqref{eq:W}, memoised on the live route sets, solves
+the problem exactly (\texttt{fusion/bpp\_optimal.py}).
+
+\subsection{Three structural results}
+
+\paragraph{A failure is a free measurement.} For the decoder, a failed fusion
+is exactly the pair of single-qubit measurements $b$ on $t_A$ and $t_B$. It
+differs from a Pauli measurement in three ways: it happens only on failure, it
+always acts on both codes in the same basis, and it carries no loss risk,
+since both photons arrived. Choosing $b$ means choosing the Pauli one would
+want on $t$ if $t$ cannot be the output.
+
+\paragraph{Fusing first is optimal.} BPP fuse until a success and only then
+measure. We relaxed this and allowed Pauli measurements on either code before
+any fusion succeeded (\texttt{fusion/interleaved.py}, exact for $n\le6$):
+\begin{center}\small
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+& \multicolumn{5}{c}{$p_{\mathrm{succ}}^*$, fuse-first $=$ interleaved} \\
+\cmidrule(l){2-6}
+$n$ & 1\% & 5\% & 10\% & 20\% & 30\% \\
+\midrule
+4 & 0.9169 & 0.8255 & 0.6998 & 0.4535 & 0.2561 \\
+5 & 0.9507 & 0.8591 & 0.7227 & 0.4684 & 0.2700 \\
+6 & 0.9753 & 0.9041 & 0.7664 & 0.4800 & 0.2690 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Interleaving gains nothing in any cell. At the root a Pauli measurement is
+strictly worse than the best fusion, for example $0.583$, $0.689$ and $0.728$
+against $0.700$, $0.723$ and $0.766$ at 10\% loss; deeper in the tree it at
+best ties. A measurement made early uses up a candidate output and commits a
+basis before it is known which fusion will succeed, and failures already
+supply single-qubit measurements on candidate outputs without loss risk.
+(The interleaved state space is much larger: $7.5\times10^6$ states for
+$n=6$.)
+
+\paragraph{Matched pairing is optimal.} BPP fuse $t_A$ with $t_B$. We also
+allowed any pair $(t_A,s_B)$, with the codes' histories then diverging
+(\texttt{fusion/pairing.py}). For $n=4,\dots,7$ at 1, 5, 10 and 20\% loss the
+optimum is exactly the matched optimum, and the optimal policy never strictly
+prefers an unmatched pair. A matched failure damages both codes in the same
+way, so the next output can be good in both; an unmatched one makes the codes
+drift apart, and the product $V_t(H_A)V_s(H_B)$ is limited by the weaker code.
+For identical codes nothing is gained in return. For different codes the
+pairing becomes a real choice.
+
+%======================================================================
+\section{Value functions for the two phases}\label{sec:bounds}
+%======================================================================
+
+\subsection{The Pauli phase is the single-code problem}
+
+Once the fusion at $t$ has succeeded, each code faces exactly the problem of
+the earlier note: a fixed output, a live route set, unheralded loss, and the
+choice of the next measurement. All value functions of that note apply
+unchanged with $g=1$: the deferred-conflict value $\Vdc$, a certified lower
+bound on $V_t$, and \lpx, a lower bound on the pool survival $U\ge V_t$. A
+depth-1 rule picks
+\begin{equation}
+  \arg\max_{q,P}\ \eta\,f(s+P_q)+p\,f(s+q\text{ lost}),\qquad f\in\{\Vdc,\lpx\}.
+\end{equation}
+Fusion routes are shorter than the routes of the large codes in the earlier
+note, and the codes here are small, so this phase is easy (\cref{sec:heur}).
+
+\subsection{The ordered bound for the fusion phase}
+
+The fusion phase needs a value for histories, not for route sets. Given a
+single-code value $f_t(H)$, order the unused outputs greedily by $f$ and set
+\begin{equation}\label{eq:ordered}
+  L(H)=\sum_{k\ge1}\ps(1-\ps)^{k-1}\,f_{t_k}\bigl(H+t_1,\dots,t_{k-1}\text{ dead}\bigr)^2,
+\end{equation}
+where $t_k$ is the output with the largest $f$ once $t_1,\dots,t_{k-1}$ are
+treated as dead.
+
+\begin{proposition}
+If $f_t$ is the success probability of an explicit single-code policy that
+uses only routes avoiding the dead qubits (for instance $f=\Vdc$), then
+$L(H)\le\Ws(H)$.
+\end{proposition}
+
+\begin{proof}
+$L$ is the value of the following fallback policy: fuse $t_1,t_2,\dots$ in
+order; after any failure or loss at $t_k$ treat $t_k$ as dead; after a success
+at $t_k$ run the $f$-policy in both codes. The $k$-th attempt is reached when
+all earlier attempts did not succeed, probability $(1-\ps)^{k-1}$, and it
+succeeds with probability $\ps$. A failed attempt measures $t_j$ in some basis
+$b$; the routes that avoid $t_j$ are still alive after that measurement, so the
+$f$-policy, which uses only those routes, achieves at least its value on the
+dead history. The codes are independent after the success, so the joint value
+is at least $f^2$. Every explicit policy has value at most $\Ws$.
+\end{proof}
+
+\emph{Slack:} (i) failures are treated as losses, so the information and the
+measurement they provide are thrown away; (ii) the order is fixed by $f$, not
+by the effect of an attempt on the remaining outputs; (iii) the slack of $f$
+itself, squared. Slack (i) dominates: at the pentagon at 10\% loss, $L=0.541$
+with the exact $f$ against $\Ws=0.700$ (\cref{app:pentagon}).
+
+\subsection{Fusion-phase decision rules}
+
+The fusion-phase rule scores $\mathrm{fuse}(t,b)$ with \eqref{eq:W}, replacing
+$V_t$ by $f_t$ and $\Ws$ at the children by a leaf value:
+\begin{equation}
+  \mathrm{score}(t,b)=\ps f_t(H)^2+\pl\,\ell(H+t\text{ lost})+\pf\eta^2\max_b\ell(H+t\text{ meas.\ }b).
+\end{equation}
+\begin{itemize}
+  \item \emph{f1}: $\ell=L$, one step of the Bellman operator on the ordered
+        bound.
+  \item \emph{f2}: $\ell=TL$, the best score at the child with leaf $L$, i.e.\
+        two steps. Since $T$ is monotone and $L\le\Ws$, $TL\le\Ws$ is again a
+        certified lower bound.
+\end{itemize}
+The policy value is computed exactly over all outcomes, so it can be compared
+directly with $\Ws$ and with BPP's decoder.
+
+%======================================================================
+\section{Results}\label{sec:results}
+%======================================================================
+
+\subsection{Setting}
+
+The graphs are BPP's codes optimised for arbitrary-basis measurements in the
+subthreshold regime (their Fig.~5(d)), $n=4,\dots,10$ code qubits, with $\pf=1/2$
+and loss $p\in\{1,5,10,20,30\}\%$. Their decoder (ACF) is reproduced with their
+code (LTdecode, unmodified): for $n=10$ it gives $0.859$ at 10\% loss and
+$0.9955$ at 1\%, against the paper's $0.86$ and $>0.99$.
+
+\subsection{The exact optimum within BPP's protocol}
+
+\begin{center}\small
+\begin{tabular}{@{}c@{\quad}ccccc@{\quad}ccccc@{}}
+\toprule
+& \multicolumn{5}{c}{BPP decoder (ACF)} & \multicolumn{5}{c}{optimal policy $\Ws(\emptyset)$}\\
+\cmidrule(lr){2-6}\cmidrule(l){7-11}
+$n$ & 1\% & 5\% & 10\% & 20\% & 30\% & 1\% & 5\% & 10\% & 20\% & 30\% \\
+\midrule
+4 & .9169 & .8255 & .6998 & .4535 & .2561 & .9169 & .8255 & .6998 & .4535 & .2561 \\
+5 & .9440 & .8390 & .7017 & .4432 & .2433 & .9507 & .8591 & .7227 & .4684 & .2700 \\
+6 & .9674 & .8794 & .7449 & .4753 & .2650 & .9753 & .9041 & .7664 & .4800 & .2690 \\
+7 & .9819 & .9265 & .8271 & .5675 & .3128 & .9869 & .9417 & .8425 & .5733 & .3133 \\
+8 & .9914 & .9500 & .8470 & .5454 & .2681 & .9930 & .9589 & .8660 & .5837 & .3090 \\
+9 & .9870 & .9338 & .8322 & .5575 & .2908 & .9956 & .9611 & .8697 & .5955 & .3174 \\
+10 & .9955 & .9597 & .8591 & .5444 & .2542 & .9980 & .9784 & .9030 & .6183 & .3188 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item The pentagon ($n=4$) is already optimal under BPP's decoder: all its
+        first actions have the same value (\cref{app:pentagon}).
+  \item From $n=5$ on, the optimum is higher everywhere; the largest gains are
+        $+0.044$ at $n=10$ and 10\% loss and $+0.074$ at $n=10$ and 20\%.
+        Over the 35 cells BPP's decoder falls short of the optimum by $0.655$
+        in total.
+  \item Our heuristic policies (\cref{sec:heur}) indicate where the gain
+        comes from: the order of the outputs and the failure bases, rather than
+        the Pauli phase.
+  \item BPP's decoder is not monotone in $n$ ($n=9$ is below $n=8$ at 1--10\%
+        loss); the optimum is monotone in this family except at 30\%.
+\end{itemize}
+
+\paragraph{Cost.} The number of memoised states at 10\% loss grows by about a
+factor 5 per code qubit: 338, 1{,}389, 7{,}620, 42{,}420, 195{,}034,
+$1.0\times10^6$ and $5.2\times10^6$ for $n=4,\dots,10$, the last taking
+90\,s and 3.7\,GB in Python on one core. $n=11$ would need about
+$2.6\times10^7$ states and 18\,GB, which is where exact solution stops on a
+laptop.
+
+\subsection{Heuristic policies}\label{sec:heur}
+
+Variants are named by the single-code value $f$ ($\Vdc$, \lpx, or the exact
+$V_t$ as an oracle) and the fusion lookahead (f1 or f2); the Pauli phase is
+depth 1 on $f$ in all of them. Shortfall from $\Ws$, summed over the 35 cells:
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+policy & summed shortfall & worst cell & cells below BPP \\
+\midrule
+BPP decoder (ACF) & 0.655 & 0.074 & -- \\
+\midrule
+$\Vdc$, f1 & 0.162 & 0.024 & 4 \\
+\lpx, f1 & 0.173 & 0.024 & 4 \\
+exact $V_t$ (oracle), f1 & 0.157 & 0.024 & 4 \\
+\midrule
+$\Vdc$, f2 & \textbf{0.041} & 0.009 & 0 \\
+\lpx, f2 & 0.066 & 0.012 & 0 \\
+exact $V_t$ (oracle), f2 & 0.025 & 0.005 & 0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+For the largest code ($n=10$):
+\begin{center}\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+policy & 1\% & 5\% & 10\% & 20\% & 30\% \\
+\midrule
+BPP decoder & 0.9955 & 0.9597 & 0.8591 & 0.5444 & 0.2542 \\
+$\Vdc$, f2 & 0.9978 & 0.9763 & 0.9003 & 0.6151 & 0.3169 \\
+optimum & 0.9980 & 0.9784 & 0.9030 & 0.6183 & 0.3188 \\
+\midrule
+ordered bound $L$ ($\Vdc$) at the root & 0.9277 & 0.8678 & 0.7511 & 0.4534 & 0.2045 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+  \item \emph{The fusion phase is the bottleneck.} With the exact single-code
+        value as an oracle and the one-step rule, the shortfall is $0.157$,
+        almost the same as with $\Vdc$ ($0.162$). The Pauli phase therefore
+        costs little; what matters is the fusion-phase rule.
+  \item \emph{Two steps are needed.} The one-step rule is below BPP in four
+        cells. Its leaf $L$ treats failures as losses (slack (i)), so it
+        undervalues attempts whose failure would be useful. A second step
+        evaluates the failure child with its own best attempt and recovers
+        most of this: $0.041$ with $\Vdc$, and never below BPP.
+  \item $\Vdc$ and \lpx{} are close, as on the small codes of the earlier
+        note; \lpx{} is slightly worse with f2.
+  \item The lookahead is not monotone in every cell: at $n=9$ and 5\% loss,
+        $\Vdc$ with f2 gives $0.9592$ against $0.9599$ with f1.
+  \item The ordered bound is loose as a value ($0.751$ against $0.903$ at
+        $n=10$ and 10\%), but its ranking of attempts after one or two steps
+        is good.
+\end{itemize}
+
+\subsection{What the optimal policy does}
+
+\begin{itemize}
+  \item \emph{Fuse first, matched}: as shown in \cref{sec:mdp}.
+  \item \emph{Failure bases} are mostly $Y$ and $Z$; $X$ is rare.
+  \item \emph{The first output is not always the best single-code output.} For
+        $n=6$ the optimal first attempt at 1--10\% loss is qubit 5, at 20--30\%
+        qubit 0. A good first candidate is one whose failure measurement (in
+        the chosen basis) helps the remaining outputs.
+  \item \emph{Losses end the fusion phase quickly}: in the branch where every
+        attempt is lost, the policy gives up after 2--3 attempts, when no output has a live
+        route left.
+  \item \emph{The Pauli phase} tries close to all remaining qubits of each code:
+        about $n-1$ measurements per code (2.99 for the pentagon at 10\%).
+\end{itemize}
+
+%======================================================================
+\section{Caveats and open points}\label{sec:open}
+%======================================================================
+
+\begin{itemize}
+  \item \emph{Route frames.} A route delivers the logical to $t$ in a
+        route-dependent Clifford frame: its halves carry some anticommuting
+        pair at $t$, not necessarily $(X,Z)$. Like BPP we accept every
+        anticommuting pair. Strictly, the fusion fixes the frame before the
+        route is chosen, so only routes whose pair at $t$ matches the fusion
+        (or differs by a correction that can be applied later) yield the
+        Pauli parities directly; this needs to be worked out.
+  \item \emph{Same failure basis.} \Cref{prop:axis} forces it for a Bell
+        success. With a rotated success frame the bases could differ per
+        code; then the codes' histories diverge and the state space is
+        roughly squared.
+  \item \emph{FBQC objective.} A fusion network also profits from fusions
+        that return only $\bar X\bar X$ or only $\bar Z\bar Z$. The objective
+        then becomes the erasure probabilities of the two parities, and the
+        relevant figure is a threshold, which BPP report for their codes.
+  \item \emph{Different codes and networks.} With different codes in the two
+        resource states, or several neighbours per resource state, the
+        pairing is a real decision; the pairing solver handles different
+        tableaux.
+  \item \emph{Larger codes.} Exact solution ends at $n=10$. Beyond it the
+        policy needs sampled route pools (ISD, as in the earlier note), $\Vdc$
+        on them, and the fusion lookahead.
+  \item \emph{Beyond concatenation.} Encoding several logicals jointly in one
+        code is not covered here. First exact results for two logicals
+        ($N=6,8$ code qubits against two codes of $N/2$) show modest gains,
+        for example $0.355\to0.377$ at $N=6$ and $0.841\to0.881$ at $N=8$, at
+        10\% and 1\% loss respectively.
+\end{itemize}
+
+\appendix
+%======================================================================
+\section{Worked example: the pentagon at 10\% loss}\label{app:pentagon}
+%======================================================================
+
+The pentagon progenitor graph has edges $01,02,13,24,34$ with input $0$, so
+$n=4$ code qubits (nodes $1,\dots,4$, called $0,\dots,3$ below). At $p=0.1$,
+$\eta^2=0.81$ and
+\[
+  \ps=0.405,\qquad \pf\eta^2=0.405,\qquad \pl=0.19 .
+\]
+Every output has 12 fusion routes and single-code value $V_t=0.972$.
+
+\paragraph{All first actions are equivalent.} The 12 actions
+$\mathrm{fuse}(t,b)$ all have the same value, $Q^*=0.6998$. Take
+$\mathrm{fuse}(3,Y)$.
+
+\paragraph{The three branches.}
+\begin{center}\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+branch & probability & remaining outputs: live routes, $V_s$ & $\Ws$ of the child \\
+\midrule
+success & 0.405 & -- & $V_3^2=0.972^2=0.9448$ \\
+failure, $b=X$ & 0.405 & $6,4,4$ routes; $0.99,0.81,0.81$ & 0.5962 \\
+failure, $b=Z$ & & $4,6,4$ routes; $0.81,0.99,0.81$ & 0.5962 \\
+failure, $b=Y$ & & $4,4,6$ routes; $0.81,0.81,0.99$ & 0.5962 \\
+loss & 0.19 & $1,1,1$ route; $0.81,0.81,0.81$ & 0.3986 \\
+\bottomrule
+\end{tabular}
+\end{center}
+A failure keeps 4--6 of the 12 routes of each remaining output and, depending
+on $b$, makes one of the three remaining outputs strong ($0.99$): the basis
+chooses which. A loss leaves a single route per output. So
+\[
+  \Ws(\emptyset)=0.405\cdot0.9448+0.19\cdot0.3986+0.405\cdot0.5962
+  =0.3826+0.0757+0.2415=0.6998 .
+\]
+On the failure branch the policy next fuses the strong output; the full
+all-failure chain of the optimal policy is $3[Y]\to2[Z]\to1[Z]\to0[Y]$, and
+the all-loss chain gives up after $3\to2$.
+
+\paragraph{The ordered bound.} With the exact $f$, $L$ fuses an output with
+$f=0.972$, then treats it as dead; each remaining output then has one route
+and $f=0.81$; after two dead outputs no route remains. Hence
+\[
+  L=0.405\cdot0.972^2+0.405\cdot0.595\cdot0.81^2=0.3826+0.1581=0.5407,
+\]
+against $\Ws=0.6998$. The gap is slack (i): the bound credits a failed attempt
+like a lost one ($0.81$ instead of up to $0.99$ for the next output), and it
+loses the third and fourth attempts entirely. One lookahead step evaluates the
+failure child properly, which is why f2 recovers most of the gap on the larger
+codes.
+
+\end{document}
