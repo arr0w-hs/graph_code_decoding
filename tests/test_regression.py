@@ -109,3 +109,20 @@ def test_vdc_is_a_lower_bound():
     v = float(D.vdc(np.ones(len(tab), bool), np.int64(0), 0.2))
     assert abs(v - 0.6144000000000002) < TOL
     assert v <= 0.9600000000000001 + TOL
+
+
+# ---------------------------------------------------------------- frames
+def test_frames_merged_reproduces_optimum():
+    from gcd.fusion import frames as FR
+    T = tableau_of(6)
+    S = FR.Solver(T, T.shape[1] // 2, 0.1, merge_frames=True)
+    assert abs(S.root(joint=True) - 0.722711598159375) < TOL
+
+
+def test_frames_matched_values():
+    from gcd.fusion import frames as FR
+    T = tableau_of(6)
+    S = FR.Solver(T, T.shape[1] // 2, 0.1)
+    assert abs(S.root(joint=True) - 0.722711598159375) < TOL      # no cost for nq=6
+    tt = S.tg[2]
+    assert abs(S.J(2, tt.all, 0, tt.all, 0) - 0.97653924) < 1e-8  # = V^2, checked by brute force
