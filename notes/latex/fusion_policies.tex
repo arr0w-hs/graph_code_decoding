@@ -2,6 +2,7 @@
 \usepackage[margin=2.4cm]{geometry}
 \usepackage{amsmath,amssymb,amsthm,mathtools}
 \usepackage{booktabs}
+\usepackage{tikz}
 \usepackage{microtype}
 \usepackage{enumitem}
 \usepackage[hidelinks]{hyperref}
@@ -27,6 +28,32 @@
 \newcommand{\pl}{p_{\mathrm l}}
 
 \setlist{itemsep=2pt,topsep=4pt}
+
+% ---- frame-matching figure
+\tikzset{
+  q/.style={circle,draw,minimum size=5.2mm,inner sep=0pt,font=\footnotesize},
+  free/.style={q,node contents={}},
+  mX/.style={q,fill=red!22,node contents={$X$}},
+  mY/.style={q,fill=green!25,node contents={$Y$}},
+  mZ/.style={q,fill=blue!20,node contents={$Z$}},
+  lost/.style={q,dashed,fill=gray!30,node contents={$\times$}},
+  outq/.style={rectangle,draw,thick,minimum size=5.2mm,inner sep=0pt,font=\footnotesize,node contents={$t$}},
+  inp/.style={circle,draw,densely dotted,gray,minimum size=3mm,inner sep=0pt},
+  lb/.style={font=\scriptsize,text=black!70,inner sep=1pt},
+  fus/.style={double,double distance=1.2pt,thick},
+}
+% \codeG{q0}{q1}{q2}{q4}{q5}: styles of the five non-output code qubits
+\newcommand{\codeG}[5]{%
+  \node[inp,label={[lb]above:in}] (in) at (-0.3,1.0) {};
+  \node[#1,label={[lb]below:0},at={(-0.3,-1.0)},name=q0];
+  \node[#2,label={[lb]below:1},at={(0.6,-0.35)},name=q1];
+  \node[#3,label={[lb]above:2},at={(0.6,0.35)},name=q2];
+  \node[#4,label={[lb]above:4},at={(1.4,0.9)},name=q4];
+  \node[#5,label={[lb]below:5},at={(1.4,-0.9)},name=q5];
+  \node[outq,label={[lb]below:3},at={(2.3,0)},name=q3];
+  \draw[gray,densely dotted] (in)--(q0) (in)--(q4);
+  \draw (q0)--(q5) (q1)--(q2) (q1)--(q5) (q2)--(q4) (q3)--(q4) (q3)--(q5);
+}
 
 \title{Logical routes for adaptive encoded fusion:\\ decision problem, bounds and policies}
 \author{}
@@ -164,7 +191,7 @@ fixed output qubit; the output is not measured but fused.
 \paragraph{Why the rest of the route must be measured.} Write $x=X_t\otimes P$
 and $z=Z_t\otimes Q$, where $P$ and $Q$ act on the other qubits and agree
 wherever both act (up to a route-dependent frame at $t$, see
-\cref{sec:open}). Then
+\cref{sec:frames}). Then
 \begin{equation}
   \bar X_A\bar X_B=(X_tX_t)\cdot P_AP_B,\qquad
   \bar Z_A\bar Z_B=(Z_tZ_t)\cdot Q_AQ_B .
@@ -558,18 +585,101 @@ ordered bound $L$ ($\Vdc$) at the root & 0.9277 & 0.8678 & 0.7511 & 0.4534 & 0.2
         about $n-1$ measurements per code (2.99 for the pentagon at 10\%).
 \end{itemize}
 
+\subsection{Matched route frames}\label{sec:frames}
+
+A route $(x,z)$ for output $t$ restricts at $t$ to an anticommuting pair
+$(a,b)$, its \emph{frame}: localisation teleports the logical onto $t$ with
+$\bar X\mapsto a$ and $\bar Z\mapsto b$. There are six frames. The fusion
+measures $X_tX_t$ and $Z_tZ_t$ (hence $Y_tY_t$), so it supplies the factors
+$a_A\otimes a_B$ and $b_A\otimes b_B$ of $\bar X_A\bar X_B$ and $\bar Z_A\bar
+Z_B$ only if both codes finish routes in the same frame. With different frames
+the outcome is still a Bell measurement up to a known local Clifford, which a
+repeater can use and an FBQC fusion network cannot. Up to now a success was
+scored with $V_t^2$, which ignores frames (the repeater value). The matched
+value $J_t$ follows both codes jointly after the success and keeps only
+frames that are still live in both; measurements may alternate between the
+codes. It satisfies
+\[
+  \max_F V_{t,F}(H)^2\;\le\;J_t(H,H)\;\le\;V_t(H)^2 ,
+\]
+where $V_{t,F}$ uses only the routes of frame $F$
+(\texttt{gcd.fusion.frames}). \Cref{fig:frames} shows the two ways frames
+cost success probability.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  % legend
+  \begin{scope}[shift={(-0.9,1.9)}]
+    \node[mX,at={(0,0)}];    \node[right,font=\scriptsize] at (0.25,0) {measured};
+    \node[mY,at={(2.2,0)}];  \node[right,font=\scriptsize] at (2.45,0) {measured};
+    \node[mZ,at={(4.4,0)}];  \node[right,font=\scriptsize] at (4.65,0) {measured};
+    \node[lost,at={(6.6,0)}];\node[right,font=\scriptsize] at (6.85,0) {lost};
+    \node[free,at={(7.9,0)}];\node[right,font=\scriptsize] at (8.15,0) {not measured};
+  \end{scope}
+  % (a)
+  \node[font=\small\bfseries] at (-1.1,0.9) {(a)};
+  \begin{scope}[name prefix=aA-]\codeG{mY}{mX}{free}{mY}{free}\end{scope}
+  \begin{scope}[name prefix=aB-,shift={(7.0,0)},xscale=-1]\codeG{mY}{mZ}{free}{free}{mY}\end{scope}
+  \draw[fus] (aA-q3)--node[above=2pt,font=\scriptsize]{success}(aB-q3);
+  \node[font=\scriptsize,align=center] at (1.0,-2.0) {code $A$: route $Y_0X_1Y_4$\\frame $(a,b)=(Y,Z)$};
+  \node[font=\scriptsize,align=center] at (6.0,-2.0) {code $B$: route $Y_0Z_1Y_5$\\frame $(a,b)=(Z,Y)$};
+  \node[font=\scriptsize,align=center] at (3.5,-2.85)
+    {$V_A=V_B=1$ (both localised):\quad repeater succeeds,\quad FBQC \textbf{fails} ($J=0$)};
+  % (b)
+  \begin{scope}[yshift=-5.0cm]
+    \node[font=\small\bfseries] at (-1.1,0.9) {(b)};
+    \begin{scope}[name prefix=bA-]\codeG{mX}{lost}{free}{free}{mX}\end{scope}
+    \begin{scope}[name prefix=bB-,shift={(7.0,0)},xscale=-1]\codeG{free}{free}{free}{free}{free}\end{scope}
+    \draw[fus] (bA-q3)--node[above=2pt,font=\scriptsize]{success}(bB-q3);
+    \node[font=\scriptsize,align=center] at (1.0,-2.0) {code $A$: only $X_0X_2Z_4X_5$ left\\frame $(X,Z)$, $V_A=0.81$};
+    \node[font=\scriptsize,align=center] at (6.0,-2.0) {code $B$: untouched\\$V_B=0.9404$,\ $V_{B,(X,Z)}=0.7873$};
+    \node[font=\scriptsize,align=center] at (3.5,-2.85)
+      {repeater $V_AV_B=0.7617$,\quad FBQC $J=V_A\,V_{B,(X,Z)}=0.6377$:\quad matching costs $0.124$};
+  \end{scope}
+\end{tikzpicture}
+\caption{Frame matching on the $n=6$ code at 10\% loss, after a successful
+fusion of output $t=3$ in both copies (qubit labels as in the code; the input
+node is dotted). Each code alone ($V_t=0.9404$) aims at the frames $(Z,Y)$ or
+$(Y,Z)$, with 18 of the 72 routes and $V_{t,F}=0.9331$ each; the other four
+frames have 9 routes and $V_{t,F}=0.7873$.
+(a)~Both codes finish a route, but in different frames. A repeater succeeds
+(Bell measurement up to a known Clifford); for FBQC the fusion fails, since
+$\bar X_A\bar X_B$ would need $Y\otimes Z$ on $(t_A,t_B)$, which was not
+measured. The matched solver never reaches this state: it drops a frame as
+soon as it is dead in either code.
+(b)~Code $A$ measured qubit~5 in $X$, found qubit~1 lost, and measured
+qubit~0 in $X$; only one route survives, in frame $(X,Z)$, and it needs
+qubits 2 and 4. Code $B$ is untouched and would reach $0.9404$ on its own, but
+for FBQC it must aim at $(X,Z)$ too and gets only $0.7873$.}
+\label{fig:frames}
+\end{figure}
+
+\paragraph{Results.} Repeater ($V_t^2$) against FBQC ($J_t$) value of the
+optimal policy at 1, 5, 10 and 20\% loss:
+\begin{itemize}
+  \item $n=4,5,7$: identical. For every output a single frame class already
+        attains the full $V_t$ (on the pentagon $(X,Z)$ with $0.972$ against
+        $0.729$ for the other frames), so both codes aim at it and nothing is
+        lost.
+  \item $n=6$: $0.97534/0.97534$, $0.90405/0.90393$, $0.76644/0.76577$,
+        $0.47997/0.47950$. Here two frames share the top value and a loss can
+        pin one code to a minority frame, as in \cref{fig:frames}(b); weighted
+        by probability these branches cost at most $7\times10^{-4}$.
+  \item $n=8,9$: the exact $J$ is out of memory; the lower end of the bracket
+        gives a certified lower bound within $0.004$ ($n=8$) and $0.009$
+        ($n=9$) of the repeater value at 20\% loss, and within $0.003$ and
+        $0.004$ at 10\%.
+\end{itemize}
+
 %======================================================================
 \section{Caveats and open points}\label{sec:open}
 %======================================================================
 
 \begin{itemize}
-  \item \emph{Route frames.} A route delivers the logical to $t$ in a
-        route-dependent Clifford frame: its halves carry some anticommuting
-        pair at $t$, not necessarily $(X,Z)$. Like BPP we accept every
-        anticommuting pair. Strictly, the fusion fixes the frame before the
-        route is chosen, so only routes whose pair at $t$ matches the fusion
-        (or differs by a correction that can be applied later) yield the
-        Pauli parities directly; this needs to be worked out.
+  \item \emph{Route frames.} Matching frames between the two codes
+        (\cref{sec:frames}) costs at most $7\times10^{-4}$ where solved
+        exactly; for $n\ge8$ only a bracket is known.
   \item \emph{Same failure basis.} \Cref{prop:axis} forces it for a Bell
         success. With a rotated success frame the bases could differ per
         code; then the codes' histories diverge and the state space is
