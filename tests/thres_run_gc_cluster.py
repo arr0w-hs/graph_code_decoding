@@ -7,12 +7,12 @@ import matplotlib.pyplot as plt
 from galois import GF2
 import pandas as pd
 # from threshold import compute_teleportation_rate
-from src.generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
-import src.stabiliser_code as sc
-import src.tableau as ta
+from src.graph_code_decoding.generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
+import src.graph_code_decoding.stabiliser_code as sc
+import src.graph_code_decoding.tableau as ta
 from spf_graphs import crazy_graph, hexagonal_lattice, triangular_lattice
 from collections import defaultdict
-from src.gspf_tests import test_gspf
+from src.graph_code_decoding.gspf_tests import test_gspf
 import argparse
 from collections import Counter
 

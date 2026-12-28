@@ -1,7 +1,7 @@
 import numpy as np
 import galois
 from galois import GF2
-import tableau as ta
+import src.graph_code_decoding.tableau as ta
 import networkx as nx
 from itertools import product
 

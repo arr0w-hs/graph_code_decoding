@@ -4,7 +4,7 @@ from collections import defaultdict
 import numpy as np
 from galois import GF2
 import galois
-import stabiliser_code as sc
+import src.graph_code_decoding.stabiliser_code as sc
 
 
 
@@ -189,7 +189,7 @@ def turn_into_symplectic_basis(xz_pair:list,logicals:list): #takes in a list of 
     assert sc.rank_F2(to_gf2_tableau(logicals))==num_logical_qubits_remain*2;'Logicals must be linearly independent'
     additional_logicals=[]
     if num_logical_qubits_remain>1:
-        
+
         #making the additional logicals commute with X and Z
         for lg in logicals:
 

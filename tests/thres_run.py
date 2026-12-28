@@ -8,11 +8,11 @@ import random
 from collections import defaultdict, Counter
 import argparse
 
-from src.generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
-import src.stabiliser_code as sc
-import src.tableau as ta
-from src.code_importer import rotated_surface_code, surface_code,bb_tableau
-from src.gspf_tests import test_gspf
+from src.graph_code_decoding.generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
+import src.graph_code_decoding.stabiliser_code as sc
+import src.graph_code_decoding.tableau as ta
+from src.graph_code_decoding.code_importer import rotated_surface_code, surface_code,bb_tableau
+from src.graph_code_decoding.gspf_tests import test_gspf
 
 
 time.sleep(random.uniform(1, 1))

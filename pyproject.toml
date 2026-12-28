@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graph-code-decoding"
+version = "0.1.0"
+description = "generalised SPF algorithms for graph and stabiliser codes"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+
+dependencies = [
+    "numpy",
+    "networkx",
+    "galois",
+    "ldpc",
+    "ortools",
+    "qecsim",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-cov",
+]
+
+research = [
+    "matplotlib",
+    "scipy",
+    "pandas",
+]
+
+[project.urls]
+Repository = "https://github.com/arr0w-hs/graph_code_decoding"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

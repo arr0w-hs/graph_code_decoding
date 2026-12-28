@@ -2,9 +2,9 @@
 import numpy as np
 import time
 from galois import GF2
-import tableau as ta
-import stabiliser_code as sc
-import decoder_methods as dc
+import src.graph_code_decoding.tableau as ta
+import src.graph_code_decoding.stabiliser_code as sc
+import src.graph_code_decoding.decoder_methods as dc
 from ortools.sat.python import cp_model
 
 

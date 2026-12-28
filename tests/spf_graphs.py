@@ -4,9 +4,9 @@ import numpy as np
 import networkx as nx
 import matplotlib.pyplot as plt
 from galois import GF2
-import tableau as ta
+import src.graph_code_decoding.tableau as ta
 
-from generalised_spf import generalised_spf_logical
+from src.graph_code_decoding.generalised_spf import generalised_spf_logical
 
 def crazy_graph(width, length, output_node=True):
     graph = nx.Graph()
@@ -222,7 +222,7 @@ def sample_lost_nodes(in_adj : np.ndarray , loss_probability):
 #     return xlogi, zlogi, gen
 
 if __name__ == "__main__":
-    from stabiliser_code import create_graph_code
+    from src.graph_code_decoding.stabiliser_code import create_graph_code
 
 
     plt.figure()

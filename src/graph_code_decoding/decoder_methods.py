@@ -1,12 +1,11 @@
 import numpy as np
-import stabiliser_code as sc
 from ldpc import BpOsdDecoder
 from galois import GF2
 import networkx as nx
-from tableau import tableau2paulistring
-from stabiliser_code import create_graph_code
-import tableau as ta
 from typing import Literal
+import src.graph_code_decoding.stabiliser_code as sc
+from src.graph_code_decoding.tableau import tableau2paulistring
+import src.graph_code_decoding.tableau as ta
 
 
 def create_error_probs_from_logical(num_qubits: int, logical, p_base: float = 0.1, p_punish: float = 0.02):
@@ -278,7 +277,7 @@ def main():
     #g = nx.cycle_graph(numq)
     g = nx.to_numpy_array(g, dtype = np.uint16)
 
-    xlogi, zlogi, stabi = create_graph_code(g)
+    xlogi, zlogi, stabi = sc.create_graph_code(g)
     print('xlogical input: ',tableau2paulistring(xlogi))
     #for i in range(stabi.shape[0]):
         #print(tableau2paulistring(stabi[i,:]))
