@@ -92,7 +92,7 @@ if __name__ == '__main__':
         os.makedirs('ms_plot')
 
     b = "crazy"
-    b = "tri"
+    # b = "tri"
 
     if b == "tri":
         in_files =  \
@@ -264,7 +264,7 @@ if __name__ == '__main__':
             [0],
             linewidth=1.5,
             label=f"{distance}",
-            color = colour[i],
+            color = "black",
             marker = markers[i],
             linestyle=lines[i],
         )

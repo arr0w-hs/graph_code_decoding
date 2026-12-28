@@ -48,7 +48,7 @@ def weighted_sem(group, success_col):
 
 form = "pdf"
 save = True
-# save = False
+save = False
 
 fs = 15
 dr = os.path.join(dr, "threshold_folder")
@@ -58,7 +58,9 @@ a = "no_min"
 # dates = ["2026-09-01", "2026-09-02"]
 dates = ["2026-09-09", "2026-09-14",
         "2026-09-15","2026-09-16",
-        "2026-09-18", "2026-09-19"]
+        "2026-09-18", "2026-09-19",
+        "2026-09-20", "2026-11-30",
+        "2026-12-01"]
 
 out_list = []
 for a in dates:
@@ -519,4 +521,4 @@ for i, method in enumerate(methods):
 
     ax.grid(True, which="both", alpha=0.5)
     ax.legend(title="Distance", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
-# plt.show()
+plt.show()

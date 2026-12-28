@@ -54,7 +54,7 @@ def weighted_sem(group, success_col):
 
 form = "pdf"
 save = True
-# save = False
+save = False
 
 fs = 15
 dr = os.path.join(dr, "threshold_folder")
