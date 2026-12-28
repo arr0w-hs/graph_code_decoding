@@ -31,6 +31,7 @@ For an editable installation, the path should end in `src/graph_code_decoding/__
 | Module | Purpose |
 | --- | --- |
 | `stabiliser_code` | Construct graph codes and obtain logical operators and stabiliser generators |
+| `code_importer` | Construct stabiliser codes (RSC, BB, standard SC) and obtain logical operators and stabiliser generators |
 | `tableau` | Convert between tableau and Pauli representations and check commutation |
 | `decoder_methods` | Provide shared routines for decoding |
 | `generalised_spf` | Find logical representatives using generalised stabiliser pathfinding |
