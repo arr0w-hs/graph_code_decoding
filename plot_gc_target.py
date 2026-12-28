@@ -11,7 +11,7 @@ from matplotlib.colors import LogNorm
 
 plt.rcParams.update({'font.size': 12})
 sys.path.append(os.path.dirname(__file__))
-dr = os.path.dirname(__file__)
+dr2 = os.path.dirname(__file__)
 
 def roundoff(ele):
     """function to round off float"""
@@ -49,7 +49,8 @@ def weighted_sem(group, success_col):
 form = "pdf"
 
 fs = 15
-dr = os.path.join(dr, "threshold_folder")
+dr = os.path.join(dr2, "threshold_folder")
+drs = os.path.join(dr2, "plots")
 
 a = "minimise"
 a = "no_min"
@@ -247,7 +248,7 @@ ax.set_xticks(np.arange(0, 1.1, 0.1))
 ax.legend(title="Target qubit", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
 fig.tight_layout()
 
-# fig.savefig(os.path.join(dr, f"Target_{method}_gc.pdf"), dpi=800, bbox_inches="tight")
+fig.savefig(os.path.join(drs, f"Target_{method}_gc.pdf"), dpi=800, bbox_inches="tight")
 
 
 for i, method in enumerate(methods):

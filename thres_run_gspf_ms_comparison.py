@@ -18,7 +18,16 @@ from spf_graphs import crazy_graph, hexagonal_lattice, triangular_lattice
 
 time.sleep(random.uniform(1, 10))
 base_dir = Path(__file__).resolve().parent
-file = base_dir/"ms_tt_crazy.csv"
+file = base_dir/ 'ms_lost_qubits' /"ms_tt_crazy.csv"
+
+
+ts = pd.Timestamp.now(tz="Europe/Stockholm")
+date_str = ts.strftime("%Y-%m-%d")
+time_str = ts.strftime("%H%M%S")
+
+data_directory = base_dir / "threshold_folder" / f"{date_str}"
+data_directory.mkdir(parents=True, exist_ok=True)
+
 
 with open(file, "r") as f:
     data = list(csv.reader(f))
@@ -112,7 +121,7 @@ for code_size, lql in zip(nlist, lq_list):
         else:
             out_dict["g-SPF g"].append(a)
 
-        output_path = base_dir / f"ms_run_thres_min_{ms}_{gg}_{target_qubit}.csv"
+        output_path = data_directory /  f"ms_run_thres_min_{ms}_{gg}_{target_qubit}.csv"
         with output_path.open("w", newline="", encoding="utf-8") as f:
             # print('writing')
             writer = csv.writer(f)

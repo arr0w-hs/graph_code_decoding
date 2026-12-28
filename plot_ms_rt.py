@@ -61,7 +61,6 @@ dr = os.path.join(dr, "threshold_folder")
 
 a = "minimise"
 a = "no_min"
-# dates = ["2026-09-01", "2026-09-02"]
 dates = ["2026-09-12"]
 out_list = []
 for a in dates:
@@ -277,7 +276,7 @@ ax.tick_params(axis="both", labelsize=fs)
 ax.legend(title="Method", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
 fig.tight_layout()
 if save:
-    fig.savefig(os.path.join(base_dir, f"threshold_folder/ms_rt_comparison_crazy.pdf"), dpi=800, bbox_inches="tight")
+    fig.savefig(os.path.join(base_dir, f"plots/ms_rt_comparison_crazy.pdf"), dpi=800, bbox_inches="tight")
 
 
 

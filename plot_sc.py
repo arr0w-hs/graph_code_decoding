@@ -7,11 +7,12 @@ import pandas as pd
 import networkx as nx
 from matplotlib.lines import Line2D
 from matplotlib.colors import LogNorm
+from matplotlib.ticker import MaxNLocator
 
 
 plt.rcParams.update({'font.size': 12})
 sys.path.append(os.path.dirname(__file__))
-dr = os.path.dirname(__file__)
+dr1 = os.path.dirname(__file__)
 
 def roundoff(ele):
     """function to round off float"""
@@ -51,7 +52,8 @@ save = True
 save = False
 
 fs = 15
-dr = os.path.join(dr, "threshold_folder")
+dr = os.path.join(dr1, "threshold_folder")
+drs = os.path.join(dr1, "plots")
 
 a = "minimise"
 a = "no_min"
@@ -156,7 +158,7 @@ for i, method in enumerate(methods):
 
     fig.tight_layout()
     if save:
-        fig.savefig(os.path.join(dr, f"Thresholds_{method}.pdf"), dpi=800, bbox_inches="tight")
+        fig.savefig(os.path.join(drs, f"Thresholds_{method}.pdf"), dpi=800, bbox_inches="tight")
 
 
 ####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
@@ -191,7 +193,7 @@ for codedd in (3,5,7,9):
                 .sort_values("Loss probability")
             )
 
-        
+
 
             sem_df = (
                 distance_df.groupby("Loss probability")
@@ -241,7 +243,7 @@ for codedd in (3,5,7,9):
 
         fig.tight_layout()
         if save:
-            fig.savefig(os.path.join(dr, f"sup_size_d5_{codedd}.pdf"), dpi=800, bbox_inches="tight")
+            fig.savefig(os.path.join(drs, f"sup_size_d5_{codedd}.pdf"), dpi=800, bbox_inches="tight")
 
 
 ####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
@@ -263,7 +265,7 @@ for i, method in enumerate(methods):
         distance_df = distance_df[distance_df["g-SPF success"]]
 
         #distance_df[success_col] = 100*distance_df[success_col]/(2 * distance_df["Distance"]-1)-100
- 
+
 
         # distance_df = distance_df[distance_df["Loss probability"] == 0.1]
         # distance_df = (
@@ -328,12 +330,202 @@ for i, method in enumerate(methods):
 
     fig.tight_layout()
     if save:
-        fig.savefig(os.path.join(dr, f"sup_size_d5_p01.pdf"), dpi=800, bbox_inches="tight")
+        fig.savefig(os.path.join(drs, f"sup_size_d5_p01.pdf"), dpi=800, bbox_inches="tight")
+
+
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+#                    Runtime-5                        #
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+
+fig, ax = plt.subplots(figsize=(7, 5))
+for i, method in enumerate(methods):
+    success_col = method + " runtime"
+    for dist, distance_df in out_df.groupby("Distance"):
+        if dist!=5:
+            continue
+        j = dist//2-1-1
+        # success_col = method + " success"
+        distance_df["Loss probability"] = distance_df["Loss probability"].round(4)
+        distance_df[success_col] = pd.to_numeric(distance_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
+
+        # distance_df = distance_df[distance_df["early flag"] == False]
+
+        # distance_df = (
+        #     distance_df.groupby("Loss probability", as_index=False)
+        #     .agg(
+        #         success_mean=(success_col, "mean"),
+        #         sample_count=(success_col, "count"),
+        #     )
+        #     .sort_values("Loss probability")
+        # )
+        # ax.plot(
+        #     distance_df["Loss probability"],
+        #     distance_df[f"success_mean"],
+        #     linestyle=linestyles[i],
+        #     marker=markers[i],
+        #     label=f"{method}",
+        #     color = colour[i]
+        # )
+
+
+        mean_df = (
+            distance_df.groupby("Loss probability")
+            .apply(weighted_mean, success_col, include_groups=False)
+            .reset_index(name=f"success_mean")
+            .sort_values("Loss probability")
+        )
+        sem_df = (
+            distance_df.groupby("Loss probability")
+            .apply(weighted_sem, success_col, include_groups=False)
+            .reset_index(name=f"success_sem")
+            .sort_values("Loss probability")
+        )
+
+        if method == "Heuristic":
+            method1 = "H-LoFi"
+        elif method == "g-SPF":
+            method1 = "D-LoFi"
+        ax.errorbar(
+            mean_df["Loss probability"],
+            mean_df[f"success_mean"],
+            yerr=sem_df[f"success_sem"],
+            linestyle=linestyles[i],
+            marker=markers[i],
+            label=f"{method1}",
+            color = colour[i],
+        )
+
+    ax.set_xticks(np.arange(0, 1.1, 0.1))
+    ax.set_title(f"Distance-5 rotated surface code", fontsize=fs)
+    ax.set_xlabel("Loss probability", fontsize=fs)
+    ax.set_yscale("log")
+    ax.set_ylabel("Average runtime (s)", fontsize=fs)
+    ax.grid(True, which="both", alpha=0.5)
+    ax.tick_params(axis="both", labelsize=fs)
+    ax.legend(title="", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
+
+    fig.tight_layout()
+    if save:
+        fig.savefig(os.path.join(drs, f"Runtime_d5.pdf"), dpi=800, bbox_inches="tight")
+
 
 ####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-#            Support size data clouds, d = 5            #
 ####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-from matplotlib.ticker import MaxNLocator
+#                     Runtime fixed p
+####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+fig, ax = plt.subplots(figsize=(7, 5))
+for i, method in enumerate(methods):
+    for loss, loss_df in out_df.groupby("Loss probability"):
+        prob_fix = 0.1
+        if loss > 0.13 or loss < 0.07:
+            continue
+        success_col = method + " runtime"
+
+        loss_df["Loss probability"] = loss_df["Loss probability"].round(4)
+        loss_df[success_col] = pd.to_numeric(loss_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
+        # loss_df = (
+        #     loss_df.groupby("Distance", as_index=False)
+        #     .agg(success_mean=(success_col, "mean"),)
+        #     .sort_values("Distance")
+        # )
+        # ax.plot(
+        #     loss_df["Distance"],
+        #     loss_df["success_mean"],
+        #     linestyle=linestyles[i],
+        #     marker=markers[i],
+        #     label=f"{method}",
+        #     color = colour[i]
+        # )
+
+
+        mean_df = (
+            loss_df.groupby("Distance")
+            .apply(weighted_mean, success_col, include_groups=False)
+            .reset_index(name=f"success_mean")
+            .sort_values("Distance")
+        )
+        sem_df = (
+            loss_df.groupby("Distance")
+            .apply(weighted_sem, success_col, include_groups=False)
+            .reset_index(name=f"success_sem")
+            .sort_values("Distance")
+        )
+
+        if method == "Heuristic":
+            method1 = "H-LoFi"
+        elif method == "g-SPF":
+            method1 = "D-LoFi"
+        ax.errorbar(
+            mean_df["Distance"],
+            mean_df[f"success_mean"],
+            yerr=sem_df[f"success_sem"],
+            linestyle=linestyles[i],
+            marker=markers[i],
+            label=f"{method1}",
+            color = colour[i],
+        )
+
+    ax.set_xticks(np.arange(3, 11, 2))
+    ax.set_title(f"Runtime (p = {prob_fix})", fontsize=fs)
+    ax.set_xlabel("Distance", fontsize=fs)
+    # ax.set_ylabel("Success rate", fontsize=fs)
+    ax.set_ylabel("Average runtime (s)", fontsize=fs)
+    ax.set_yscale("log")
+    ax.grid(True, which="both", alpha=0.5)
+    ax.tick_params(axis="both", labelsize=fs)
+    ax.legend(title="", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
+
+    fig.tight_layout()
+
+    if save:
+        fig.savefig(os.path.join(drs, f"p_0.1.pdf"), dpi=800, bbox_inches="tight")
+
+
+
+
+for i, method in enumerate(methods):
+    if i >0:
+        continue
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for dist, distance_df in out_df.groupby("Distance"):
+        # if dist <8:continue
+        # success_col = method + " success"
+        success_col = method + " runtime"
+
+        distance_df["Loss probability"] = distance_df["Loss probability"].round(4)
+        # distance_df = distance_df[distance_df["Loss probability"] <= 0.3]
+
+        distance_df[success_col] = pd.to_numeric(distance_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
+        # distance_df = (
+        #     distance_df.groupby("Loss probability", as_index=False)
+        #     .agg(
+        #         success_mean=(success_col, "mean"),
+        #         sample_count=(success_col, "count"),
+        #     )
+        #     .sort_values("Loss probability")
+        # )
+
+        distance_df = distance_df.groupby("Loss probability", as_index=False).sum()
+        # print(distance_df[ "config_count"])
+
+        ax.plot(
+            distance_df["Loss probability"],
+            distance_df["config_count"],
+            label=f"{dist}",
+        )
+
+    ax.grid(True, which="both", alpha=0.5)
+    ax.legend(title="Distance", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
+
+
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+#            Support size data clouds, d = 5          #
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
+###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
 
 codedd = 5
 n_probs = 10          # same as the old .head(10)
@@ -407,194 +599,9 @@ ax.tick_params(axis="both", labelsize=fs)
 ax.legend(handles=handles, fontsize=13, handlelength=1.3, labelspacing=0.3)
 
 fig.tight_layout()
-if save:
-    fig.savefig(os.path.join(dr, f"sup_size_cloud_d5_{codedd}.pdf"),
-                dpi=800, bbox_inches="tight")
-
-###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-#                    Runtime-5                        #
-###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-###%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-
-fig, ax = plt.subplots(figsize=(7, 5))
-for i, method in enumerate(methods):
-    success_col = method + " runtime"
-    for dist, distance_df in out_df.groupby("Distance"):
-        if dist!=5:
-            continue
-        j = dist//2-1-1
-        # success_col = method + " success"
-        distance_df["Loss probability"] = distance_df["Loss probability"].round(4)
-        distance_df[success_col] = pd.to_numeric(distance_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
-
-        distance_df = distance_df[distance_df["early flag"] == False]
-
-        # distance_df = (
-        #     distance_df.groupby("Loss probability", as_index=False)
-        #     .agg(
-        #         success_mean=(success_col, "mean"),
-        #         sample_count=(success_col, "count"),
-        #     )
-        #     .sort_values("Loss probability")
-        # )
-        # ax.plot(
-        #     distance_df["Loss probability"],
-        #     distance_df[f"success_mean"],
-        #     linestyle=linestyles[i],
-        #     marker=markers[i],
-        #     label=f"{method}",
-        #     color = colour[i]
-        # )
+# if save:
+#     fig.savefig(os.path.join(drs, f"sup_size_cloud_d5_{codedd}.pdf"),
+#                 dpi=800, bbox_inches="tight")
 
 
-        mean_df = (
-            distance_df.groupby("Loss probability")
-            .apply(weighted_mean, success_col, include_groups=False)
-            .reset_index(name=f"success_mean")
-            .sort_values("Loss probability")
-        )
-        sem_df = (
-            distance_df.groupby("Loss probability")
-            .apply(weighted_sem, success_col, include_groups=False)
-            .reset_index(name=f"success_sem")
-            .sort_values("Loss probability")
-        )
-
-        if method == "Heuristic":
-            method1 = "H-LoFi"
-        elif method == "g-SPF":
-            method1 = "D-LoFi"
-        ax.errorbar(
-            mean_df["Loss probability"],
-            mean_df[f"success_mean"],
-            yerr=sem_df[f"success_sem"],
-            linestyle=linestyles[i],
-            marker=markers[i],
-            label=f"{method1}",
-            color = colour[i],
-        )
-
-    ax.set_xticks(np.arange(0, 1.1, 0.1))
-    ax.set_title(f"Distance-5 rotated surface code", fontsize=fs)
-    ax.set_xlabel("Loss probability", fontsize=fs)
-    ax.set_yscale("log")
-    ax.set_ylabel("Average runtime (s)", fontsize=fs)
-    ax.grid(True, which="both", alpha=0.5)
-    ax.tick_params(axis="both", labelsize=fs)
-    ax.legend(title="", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
-
-    fig.tight_layout()
-    if save:
-        fig.savefig(os.path.join(dr, f"Runtime_d5_ef_false.pdf"), dpi=800, bbox_inches="tight")
-
-
-####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-#                     Runtime fixed p
-####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
-fig, ax = plt.subplots(figsize=(7, 5))
-for i, method in enumerate(methods):
-    for loss, loss_df in out_df.groupby("Loss probability"):
-        prob_fix = 0.1
-        if loss > 0.13 or loss < 0.07:
-            continue
-        success_col = method + " runtime"
-
-        loss_df["Loss probability"] = loss_df["Loss probability"].round(4)
-        loss_df[success_col] = pd.to_numeric(loss_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
-        # loss_df = (
-        #     loss_df.groupby("Distance", as_index=False)
-        #     .agg(success_mean=(success_col, "mean"),)
-        #     .sort_values("Distance")
-        # )
-        # ax.plot(
-        #     loss_df["Distance"],
-        #     loss_df["success_mean"],
-        #     linestyle=linestyles[i],
-        #     marker=markers[i],
-        #     label=f"{method}",
-        #     color = colour[i]
-        # )
-
-
-        mean_df = (
-            loss_df.groupby("Distance")
-            .apply(weighted_mean, success_col, include_groups=False)
-            .reset_index(name=f"success_mean")
-            .sort_values("Distance")
-        )
-        sem_df = (
-            loss_df.groupby("Distance")
-            .apply(weighted_sem, success_col, include_groups=False)
-            .reset_index(name=f"success_sem")
-            .sort_values("Distance")
-        )
-
-        if method == "Heuristic":
-            method1 = "H-LoFi"
-        elif method == "g-SPF":
-            method1 = "D-LoFi"
-        ax.errorbar(
-            mean_df["Distance"],
-            mean_df[f"success_mean"],
-            yerr=sem_df[f"success_sem"],
-            linestyle=linestyles[i],
-            marker=markers[i],
-            label=f"{method1}",
-            color = colour[i],
-        )
-
-    ax.set_xticks(np.arange(3, 11, 2))
-    ax.set_title(f"Runtime (p = {prob_fix})", fontsize=fs)
-    ax.set_xlabel("Distance", fontsize=fs)
-    # ax.set_ylabel("Success rate", fontsize=fs)
-    ax.set_ylabel("Average runtime (s)", fontsize=fs)
-    ax.set_yscale("log")
-    ax.grid(True, which="both", alpha=0.5)
-    ax.tick_params(axis="both", labelsize=fs)
-    ax.legend(title="", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
-
-    fig.tight_layout()
-
-    if save:
-        fig.savefig(os.path.join(dr, f"p_0.1.pdf"), dpi=800, bbox_inches="tight")
-
-
-
-
-for i, method in enumerate(methods):
-    if i >0:
-        continue
-    fig, ax = plt.subplots(figsize=(7, 5))
-    for dist, distance_df in out_df.groupby("Distance"):
-        # if dist <8:continue
-        # success_col = method + " success"
-        success_col = method + " runtime"
-
-        distance_df["Loss probability"] = distance_df["Loss probability"].round(4)
-        # distance_df = distance_df[distance_df["Loss probability"] <= 0.3]
-
-        distance_df[success_col] = pd.to_numeric(distance_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
-        # distance_df = (
-        #     distance_df.groupby("Loss probability", as_index=False)
-        #     .agg(
-        #         success_mean=(success_col, "mean"),
-        #         sample_count=(success_col, "count"),
-        #     )
-        #     .sort_values("Loss probability")
-        # )
-
-        distance_df = distance_df.groupby("Loss probability", as_index=False).sum()
-        # print(distance_df[ "config_count"])
-
-        ax.plot(
-            distance_df["Loss probability"],
-            distance_df["config_count"],
-            label=f"{dist}",
-        )
-
-    ax.grid(True, which="both", alpha=0.5)
-    ax.legend(title="Distance", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
 plt.show()

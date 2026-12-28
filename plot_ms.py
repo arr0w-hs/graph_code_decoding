@@ -79,25 +79,24 @@ def plot_spf_and_gpf_thresholds(in_files, styles, ax, colour, b):
                 label="",)
 
 
-if __name__ == '__main__':
+
+plt.rcParams.update({'font.size': 12})
+sys.path.append(os.path.dirname(__file__))
+dr1 = os.path.dirname(__file__)
+base_dir = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
+
+if not os.path.exists('ms_plot'):
+    os.makedirs('ms_plot')
 
 
-    plt.rcParams.update({'font.size': 12})
-    sys.path.append(os.path.dirname(__file__))
-    dr = os.path.dirname(__file__)
-    base_dir = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
+
+for b in ['crazy', 'tri']:
 
     fig, ax = plt.subplots(figsize=(7, 5))
-    if not os.path.exists('ms_plot'):
-        os.makedirs('ms_plot')
-
-    b = "crazy"
-    # b = "tri"
-
     if b == "tri":
         in_files =  \
             ['ms_data/W2xL2_TriangularLatticeChannel_MW5_10000MC_SPF_TEL_RATE.csv',
-             'ms_data/W3xL3_TriangularLatticeChannel_MW5_10000MC_SPF_TEL_RATE.csv',
+            'ms_data/W3xL3_TriangularLatticeChannel_MW5_10000MC_SPF_TEL_RATE.csv',
             'ms_data/W4xL4_TriangularLatticeChannel_MW5_10000MC_SPF_TEL_RATE.csv',]
     else:
         in_files =  \
@@ -106,8 +105,8 @@ if __name__ == '__main__':
             #  'ms_data/W3xL3_CrazyGraphChannel_MW5_10000MC_SPF_TEL_RATE.csv',
             'ms_data/W4xL4_CrazyGraphChannel_MW5_10000MC_SPF_TEL_RATE.csv',]
     styles = [{'color': 'b', 'line': '-', 'label': '$4 \\times 4$'},
-              {'color': 'r', 'line': '-', 'label': '$3 \\times 3$'},
-              {'color': 'g', 'line': '-', 'label': '$2 \\times 2$'}]
+            {'color': 'r', 'line': '-', 'label': '$3 \\times 3$'},
+            {'color': 'g', 'line': '-', 'label': '$2 \\times 2$'}]
     out_file = 'ms_plot/tri_SPF_and_GPF_thresholds.pdf'
     title = 'Triangular Lattice'
 
@@ -116,7 +115,8 @@ if __name__ == '__main__':
     i=0
     form = "pdf"
     fs = 15
-    dr = os.path.join(dr, "threshold_folder")
+    dr = os.path.join(dr1, "threshold_folder")
+    drs = os.path.join(dr1, "plots")
 
     a = "minimise"
     a = "no_min"
@@ -156,6 +156,7 @@ if __name__ == '__main__':
 
     out_df["Loss probability"] = pd.to_numeric(out_df["Loss probability"], errors="coerce")
     out_df = out_df[out_df["Loss probability"] <= 1]
+
 
     ####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
     ####%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%####
@@ -327,5 +328,5 @@ if __name__ == '__main__':
         frameon=True,
     )
 
-    fig.savefig(os.path.join(dr, f"Thresholds_method_{b}.pdf"), dpi=800, bbox_inches="tight")
-    plt.show()
+    fig.savefig(os.path.join(drs, f"Thresholds_method_{b}.pdf"), dpi=800, bbox_inches="tight")
+plt.show()

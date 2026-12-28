@@ -11,7 +11,7 @@ from matplotlib.colors import LogNorm
 
 plt.rcParams.update({'font.size': 12})
 sys.path.append(os.path.dirname(__file__))
-dr = os.path.dirname(__file__)
+dr1 = os.path.dirname(__file__)
 
 def roundoff(ele):
     """function to round off float"""
@@ -49,12 +49,12 @@ def weighted_sem(group, success_col):
 form = "pdf"
 
 fs = 15
-dr = os.path.join(dr, "threshold_folder")
+dr = os.path.join(dr1, "threshold_folder")
+drs = os.path.join(dr1, "plots")
 
 a = "minimise"
 a = "no_min"
-# dates = ["2026-09-01", "2026-09-02"]
-# dates = ["2026-09-09", "2026-09-18"]
+
 dates = ["2026-09-09", "2026-09-14",
         "2026-09-15","2026-09-16",
         "2026-09-18", "2026-09-19"]
@@ -221,43 +221,9 @@ ax.set_xticks(np.arange(0, 1.1, 0.1))
 ax.legend(title="Target qubit", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
 
 fig.tight_layout()
-# fig.savefig(os.path.join(dr, f"Target_{method}.pdf"), dpi=800, bbox_inches="tight")
+fig.savefig(os.path.join(drs, f"Target_{method}.pdf"), dpi=800, bbox_inches="tight")
 
 
-
-for i, method in enumerate(methods):
-    if i >0:
-        continue
-    fig, ax = plt.subplots(figsize=(7, 5))
-    for dist, distance_df in out_df.groupby("Distance"):
-        # if dist <8:continue
-        # success_col = method + " success"
-        success_col = method + " runtime"
-
-        distance_df["Loss probability"] = distance_df["Loss probability"].round(4)
-        # distance_df = distance_df[distance_df["Loss probability"] <= 0.3]
-
-        distance_df[success_col] = pd.to_numeric(distance_df[success_col].replace({"True": 1, "False": 0}), errors="coerce")
-        # distance_df = (
-        #     distance_df.groupby("Loss probability", as_index=False)
-        #     .agg(
-        #         success_mean=(success_col, "mean"),
-        #         sample_count=(success_col, "count"),
-        #     )
-        #     .sort_values("Loss probability")
-        # )
-
-        distance_df = distance_df.groupby("Loss probability", as_index=False).sum()
-        # print(distance_df[ "config_count"])
-
-        ax.plot(
-            distance_df["Loss probability"],
-            distance_df["config_count"],
-            label=f"{dist}",
-        )
-
-    ax.grid(True, which="both", alpha=0.5)
-    ax.legend(title="Distance", fontsize=13, title_fontsize=fs, handlelength=1.3, labelspacing=0.3,)
 
 
 for i, method in enumerate(methods):

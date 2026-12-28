@@ -54,7 +54,7 @@ for file in os.listdir(dr):
         lost_qubit_list = [[int(ele) for ele in row[1:] if ele.strip()] for row in data[1:]]
         out_dict[n].append(lost_qubit_list)
 
-output_path = base_dir / f"ms_tt_{b}.csv"
+output_path = base_dir / 'ms_lost_qubits' / f"ms_tt_{b}.csv"
 with output_path.open("w", newline="", encoding="utf-8") as f:
             # print('writing')
             writer = csv.writer(f)
