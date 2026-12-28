@@ -4,11 +4,12 @@ __pycache__/
 *$py.class
 
 .DS_Store
-/plots
-/threshold_folder
-/ms_data
+plots/
+threshold_folder/
+ms_data/
 ms_plot/
 ms_rt_data/
+ms_lost_qubits/
 # C extensions
 *.so
 

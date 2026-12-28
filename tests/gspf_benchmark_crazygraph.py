@@ -17,17 +17,17 @@ import numpy as np
 import networkx as nx
 import matplotlib.pyplot as plt
 
-import tableau as ta
-from stabiliser_code import create_graph_code
-from generalised_spf import (
+import src.tableau as ta
+from src.stabiliser_code import create_graph_code
+from src.generalised_spf import (
     generalised_spf_logical,
     generalised_spf_logical_heuristic,
 )
 # sub-modules whose routines the heuristic calls -- imported so they can be
 # wrapped for phase timing / exhaustion counting (see instrumentation below).
-import stabiliser_code as _sc
-import decoder_methods as _dc
-import generalised_spf as _gspf_mod
+import src.stabiliser_code as _sc
+import src.decoder_methods as _dc
+import src.generalised_spf as _gspf_mod
 
 
 # ============================ configuration =================================
@@ -449,7 +449,7 @@ def _time_call(fn):
 
 def build_code(a, b):
     if FAMILY == "surface_code":
-        from code_importer import surface_code
+        from src.code_importer import surface_code
         _, _, H, _, _ = surface_code(int(a))
         T = ta.to_gf2_tableau(H)
         return T, T.shape[1] // 2

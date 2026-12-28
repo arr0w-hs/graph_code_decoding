@@ -53,7 +53,7 @@ def make_given_logical_unlikely(channel_probs:np.ndarray, num_qubits:int, logica
     assert channel_probs.ravel().shape[0] == 3 * num_qubits, \
         f"channel_probs must have {3*num_qubits} entries"
 
-    logical_txzy = ta.turn_tableau_into_TXZYerror(logical)     
+    logical_txzy = ta.turn_tableau_into_TXZYerror(logical)
     nonzero = np.asarray(logical_txzy).ravel().astype(bool)
 
     channel_probs[nonzero] = p_punish
@@ -78,21 +78,21 @@ def bias_channel_toward_qubit(channel_probs:np.ndarray, o:int, error_type:Litera
 
     n_qubits: int
         number of qubits
-    
+
     p_low: float, optional
     Returns
 
     ---------------
-    returns channel_probs except that the probability of an error of the 
+    returns channel_probs except that the probability of an error of the
         given error type on qubit o has probability p_high
-        
+
     channel_probs must be defined with respect to an error in three-block notation, where each individual qubit
     error is given by e=(e_z|e_x|e_y)"""
-    
+
     channel_probs = np.asarray(channel_probs, dtype=float).copy()
     rng = np.random.default_rng()
     if error_type=='Z':
-        channel_probs[o] = rng.uniform(p_low, p_high)  # Z error 
+        channel_probs[o] = rng.uniform(p_low, p_high)  # Z error
         channel_probs[o+2* n_qubits]=0
         channel_probs[o+n_qubits]= 0
 
@@ -106,7 +106,7 @@ def bias_channel_toward_qubit(channel_probs:np.ndarray, o:int, error_type:Litera
         channel_probs[o+n_qubits]=0
         channel_probs[o +2* n_qubits] =rng.uniform(p_low, p_high)
 
-    
+
     return channel_probs
 
 
@@ -114,12 +114,12 @@ def bias_channel_toward_qubit(channel_probs:np.ndarray, o:int, error_type:Litera
 def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
                                        remaining_logicals:list=None, o=None,
                                        max_iter=1000, channel_probs=None,iter_per_e:int=10):
-     
+
     """Finds a short logical of a tableau T that is in the same logical coset as logi_commute and anti-
-    commutes with logi_anticommute. Option to add remaining logicals as argument, acting on the other logical qubits 
-    than logi_commute and logi_anticommute. Outputs a first_short_logical that COMMUTES with all remaining logicals. 
+    commutes with logi_anticommute. Option to add remaining logicals as argument, acting on the other logical qubits
+    than logi_commute and logi_anticommute. Outputs a first_short_logical that COMMUTES with all remaining logicals.
     Remaining logicals must be a SYMPLECTIC BASIS"""
- 
+
     if sc.rank_F2(T) < T.shape[0]:
         raise ValueError('T not full rank')
 
@@ -131,9 +131,9 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
     remaining_logicals = [ta.to_gf2_tableau(r) for r in remaining_logicals]
 
     T_aug = T
-    
+
     for r in remaining_logicals:
-         
+
         T_aug = sc.append_logical_to_tableau(T_aug, r)
 
     T_aug = sc.append_logical_to_tableau(T_aug, logi_commute)
@@ -147,11 +147,11 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
     syndrome = np.zeros(T_aug.shape[0], dtype=int)
     syndrome[-1] = 1
     syndrome_1d = syndrome.astype(np.uint8)
-         
+
     if channel_probs is None:
         channel_probs = np.full(3 * n_qubits, 0.1)
 
-    
+
     if o is not None:
         rng = np.random.default_rng()
 
@@ -161,7 +161,7 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
 
                 cp = rng.uniform(0.05, 0.45, size=3 * n_qubits)
                 cp = bias_channel_toward_qubit(cp, o, e, n_qubits)
-                
+
                 #obtain channel_probs that
                 #bias error towards error of type e on qubit o
 
@@ -171,7 +171,7 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
                 result = decoder.decode(syndrome_1d)
 
                 if result is not None:
-                     
+
                     result_tab = ta.turn_TXZYerror_into_tableau(result.reshape(1, -1)) #turn the result back to symplectic form
                     v = np.asarray(result_tab).ravel().astype(int)
 
@@ -186,7 +186,7 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
 
             if result is not None:
                 break
- 
+
 
         if result is None or not np.asarray(result).any():
             return None
@@ -194,7 +194,7 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
         decoder = BpOsdDecoder(T_aug, channel_probs=channel_probs,
                             max_iter=max_iter, bp_method="ms",
                             osd_method="osd_cs", osd_order=6)
-        
+
         result = decoder.decode(syndrome_1d)
 
     if result is None:
@@ -205,11 +205,11 @@ def find_first_short_logical_in_coset(T, logi_commute, logi_anticommute,
             return None #check whether decoder returned correct syndrome
 
         result_tab = ta.turn_TXZYerror_into_tableau(result.reshape(1, -1))
- 
+
         v = np.asarray(result_tab).ravel().astype(int)
 
         return ta.to_gf2_tableau(v.reshape(1, -1))
- 
+
 
 
 def find_short_second_logical_in_coset(T,logi_anti_commute,logi_commute,additional_logicals:list=[],\
@@ -232,14 +232,14 @@ def find_short_second_logical_in_coset(T,logi_anti_commute,logi_commute,addition
     if isinstance(logi_commute,list):
         logi_commute=sc.tableau_list_to_matrix(logi_commute)
 
-    
+
     for a in additional_logicals:
-         
+
         T=sc.append_logical_to_tableau(T,ta.to_gf2_tableau(a))
 
     T=sc.append_logical_to_tableau(T,logi_commute)
     T=sc.append_logical_to_tableau(T,logi_anti_commute)
- 
+
     T=ta.turn_tableau_into_TXZY(T)
 
     syndrome = np.zeros(T.shape[0], dtype=int)
@@ -248,7 +248,7 @@ def find_short_second_logical_in_coset(T,logi_anti_commute,logi_commute,addition
 
     syndrome_1d = syndrome_1d.astype(np.uint8)
 
- 
+
     channel_probs =create_error_probs_from_logical(n_qubits,logi_anti_commute,p_base=0.1,p_punish=1e-4)
 
     decoder = BpOsdDecoder(T, channel_probs=channel_probs,
@@ -286,7 +286,7 @@ def main():
     T=sc.tableau_list_to_matrix(stabi)
     #X_logicals,Z_logicals,logicals=find_logical_op_basis(T,n_qubits)
     lost_qubits=[0,1]
-    short_z=find_short_first_logical(T,xlogi)
+    short_z=find_first_short_logical_in_coset(T,xlogi)
     #x=find_short_second_logical(T,short_z)
     nonzero=np.flatnonzero(short_z.ravel())
     #print('nonzero indices', nonzero)

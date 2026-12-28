@@ -7,12 +7,12 @@ import matplotlib.pyplot as plt
 from galois import GF2
 import pandas as pd
 import ast
-from generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
-import stabiliser_code as sc
-import tableau as ta
-from code_importer import rotated_surface_code, surface_code,bb_tableau
+from src.generalised_spf import generalised_spf_logical, gspf_ilp ,generalised_spf_logical_heuristic
+import src.stabiliser_code as sc
+import src.tableau as ta
+from src.code_importer import rotated_surface_code, surface_code,bb_tableau
 from collections import defaultdict
-from gspf_tests import test_gspf
+from src.gspf_tests import test_gspf
 import random
 from spf_graphs import crazy_graph, hexagonal_lattice, triangular_lattice
 

@@ -21,11 +21,11 @@ import contextlib
 import numpy as np
 import matplotlib.pyplot as plt
 
-import tableau as ta
-from code_importer import surface_code
+import src.tableau as ta
+from src.code_importer import surface_code
 
 # ---- edit this line if the solver file is not named gspf.py ----------------
-from generalised_spf import generalised_spf_logical, generalised_spf_logical_heuristic
+from src.generalised_spf import generalised_spf_logical, generalised_spf_logical_heuristic
 # ----------------------------------------------------------------------------
 
 
